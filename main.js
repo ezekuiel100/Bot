@@ -6,6 +6,12 @@ const {
   isUsableBannedCompact,
 } = require("./normalizeFancyText");
 const { startCleanupScheduler } = require("./dbMaintenance");
+const {
+  ensureAllowedDomainsSchema,
+  normalizeAllowedDomain,
+  inspectMessageLinks,
+  createAllowedDomainsReader,
+} = require("./domainWhitelist");
 
 const REPORT_REACTION = "🚨";
 
@@ -118,6 +124,11 @@ function createBotApp(options = {}) {
     wordsCacheExpiresAt = 0;
     wordsCacheDataVersion = null;
   }
+
+  ensureAllowedDomainsSchema(database);
+  const allowedDomainsReader = createAllowedDomainsReader(database);
+  const getAllowedDomains = () => allowedDomainsReader.getAllowedDomains();
+  const invalidateAllowedDomainsCache = () => allowedDomainsReader.invalidate();
 
 function trackReportableMessage(msg) {
   const isOtherBot = msg.from?.is_bot && msg.from.id !== 1087968824;
@@ -361,6 +372,115 @@ async function isExemptFromModeration(msg) {
   if (!msg.from || msg.from.is_bot) return true;
   return isGroupAdmin(msg);
 }
+
+bot.onText(/^\/liberarlink(?:@\w+)?(?:\s+([\s\S]+))?$/i, async (msg, match) => {
+  const chatId = msg.chat.id;
+
+  if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") return;
+  if (!(await isGroupAdmin(msg))) return;
+
+  const replyOptions = { reply_to_message_id: msg.message_id };
+  const domain = normalizeAllowedDomain(match[1] || "");
+
+  if (!domain) {
+    await bot
+      .sendMessage(
+        chatId,
+        "Use /liberarlink seguido de um domínio válido (ex.: /liberarlink youtube.com).",
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /liberarlink:", err.message));
+    return;
+  }
+
+  try {
+    const result = database
+      .prepare(
+        "INSERT OR IGNORE INTO dominios_permitidos (domain, created_at) VALUES (?, ?)",
+      )
+      .run(domain, now());
+
+    if (result.changes === 0) {
+      await bot
+        .sendMessage(
+          chatId,
+          `O domínio "${domain}" já está na whitelist de links.`,
+          replyOptions,
+        )
+        .catch((err) =>
+          console.error("Erro ao responder /liberarlink:", err.message),
+        );
+      return;
+    }
+
+    invalidateAllowedDomainsCache();
+    await bot
+      .sendMessage(
+        chatId,
+        `✅ Domínio "${domain}" liberado para envio de links no grupo.`,
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /liberarlink:", err.message));
+  } catch (err) {
+    console.error("Erro ao liberar domínio:", err.message);
+    await bot
+      .sendMessage(
+        chatId,
+        "Não foi possível liberar o domínio agora.",
+        replyOptions,
+      )
+      .catch((sendErr) =>
+        console.error("Erro ao responder /liberarlink:", sendErr.message),
+      );
+  }
+});
+
+bot.onText(/^\/bloquearlink(?:@\w+)?(?:\s+([\s\S]+))?$/i, async (msg, match) => {
+  const chatId = msg.chat.id;
+
+  if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") return;
+  if (!(await isGroupAdmin(msg))) return;
+
+  const replyOptions = { reply_to_message_id: msg.message_id };
+  const domain = normalizeAllowedDomain(match[1] || "");
+
+  if (!domain) {
+    await bot
+      .sendMessage(
+        chatId,
+        "Use /bloquearlink seguido do domínio que deseja remover (ex.: /bloquearlink youtube.com).",
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /bloquearlink:", err.message));
+    return;
+  }
+
+  try {
+    const result = database
+      .prepare("DELETE FROM dominios_permitidos WHERE domain = ?")
+      .run(domain);
+    invalidateAllowedDomainsCache();
+
+    const response =
+      result.changes > 0
+        ? `🚫 Domínio "${domain}" removido da whitelist de links.`
+        : `O domínio "${domain}" não estava na whitelist.`;
+    await bot
+      .sendMessage(chatId, response, replyOptions)
+      .catch((err) => console.error("Erro ao responder /bloquearlink:", err.message));
+  } catch (err) {
+    console.error("Erro ao remover domínio:", err.message);
+    await bot
+      .sendMessage(
+        chatId,
+        "Não foi possível remover o domínio agora.",
+        replyOptions,
+      )
+      .catch((sendErr) =>
+        console.error("Erro ao responder /bloquearlink:", sendErr.message),
+      );
+  }
+});
 
 bot.onText(/^\/regras(?:@\w+)?(?:\s|$)/i, async (msg) => {
   const chatId = msg.chat.id;
@@ -636,7 +756,8 @@ async function handleGroupMessage(msg) {
     }
   }
 
-  if (messageHasLink(msg)) {
+  const linkCheck = inspectMessageLinks(msg, getAllowedDomains());
+  if (linkCheck.hasDisallowedLink) {
     insertLog("link", msg);
     DeleteGroupMessage(msg, linkAlert);
     restrictChatMember(msg, 500000, "Envio de link proibido");
@@ -699,6 +820,8 @@ function restrictChatMember(msg, duration = 86400, reason = "Motivo não informa
     database,
     getProibidas,
     invalidateWordsCache,
+    getAllowedDomains,
+    invalidateAllowedDomainsCache,
     trackReportableMessage,
     trackKnownMember,
     countMessageReports,

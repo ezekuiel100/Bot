@@ -34,6 +34,7 @@ test("db.js inicializa todas as tabelas esperadas e PRAGMA busy_timeout em memó
       .map((row) => row.name);
 
     assert.deepEqual(tables, [
+      "dominios_permitidos",
       "logs",
       "membros_conhecidos",
       "postagens_conhecidas",

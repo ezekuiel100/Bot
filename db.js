@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { ensurePostagensSchema } = require("./stealthModeration");
+const { ensureAllowedDomainsSchema } = require("./domainWhitelist");
 const { ensureDatabaseIndexes } = require("./dbMaintenance");
 
 const dbPath =
@@ -89,6 +90,7 @@ db.exec(`
 `);
 
 ensurePostagensSchema(db);
+ensureAllowedDomainsSchema(db);
 ensureDatabaseIndexes(db);
 
 module.exports = db;

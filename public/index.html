@@ -35,6 +35,10 @@
           class="px-6 py-3 rounded-2xl font-semibold transition-all bg-red-600 text-white">
           <i class="fas fa-ban mr-2"></i>Palavras Proibidas
         </button>
+        <button id="tab-btn-dominios" onclick="switchTab('dominios')"
+          class="px-6 py-3 rounded-2xl font-semibold transition-all bg-slate-700 hover:bg-slate-600 text-slate-300">
+          <i class="fas fa-link mr-2"></i>Links Permitidos
+        </button>
         <button id="tab-btn-mensagens" onclick="switchTab('mensagens')"
           class="px-6 py-3 rounded-2xl font-semibold transition-all bg-slate-700 hover:bg-slate-600 text-slate-300">
           <i class="fas fa-comments mr-2"></i>Mensagens
@@ -106,6 +110,88 @@
               </tr>
             </thead>
             <tbody id="wordList" class="divide-y divide-slate-700"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ========== TAB DOMÍNIOS PERMITIDOS ========== -->
+      <div id="section-dominios" class="hidden">
+
+        <!-- Stats -->
+        <div class="grid grid-cols-3 gap-4 mb-6">
+          <div class="bg-slate-800 rounded-2xl p-5">
+            <div class="text-slate-400 text-sm">Domínios liberados</div>
+            <div id="domainCount" class="text-4xl font-bold mt-2">0</div>
+          </div>
+          <div class="bg-slate-800 rounded-2xl p-5 col-span-2 flex flex-col justify-center gap-1">
+            <div class="text-slate-300 text-sm">
+              Links destes domínios (e subdomínios como <span class="font-mono text-emerald-400">www.</span> e <span class="font-mono text-emerald-400">m.</span>) passam livremente. Todo o resto continua bloqueado.
+            </div>
+            <div class="text-xs text-slate-500">
+              Se uma mensagem tiver um link permitido e outro proibido juntos, ela será bloqueada.
+            </div>
+          </div>
+        </div>
+
+        <!-- Add Form -->
+        <div class="bg-slate-800 rounded-3xl p-6 mb-6">
+          <div class="flex gap-4">
+            <input id="domainInput" type="text" placeholder="Ex.: youtube.com, instagram.com ou cole um link..."
+              class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500 text-lg"
+              onkeypress="if (event.key === 'Enter') addDomain();" />
+            <button onclick="addDomain()"
+              class="bg-emerald-600 hover:bg-emerald-700 px-8 rounded-2xl font-semibold text-lg transition-all flex items-center gap-3 whitespace-nowrap">
+              <i class="fas fa-plus"></i> LIBERAR
+            </button>
+          </div>
+
+          <div class="mt-4 flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-400 mr-1">Atalhos rápidos:</span>
+            <div id="domainSuggestions" class="flex flex-wrap gap-2"></div>
+          </div>
+        </div>
+
+        <!-- URL Tester -->
+        <div class="bg-slate-800 rounded-3xl p-5 mb-6">
+          <div class="text-sm text-slate-300 font-medium mb-3">
+            <i class="fas fa-vial text-blue-400 mr-2"></i>Testar se um link será liberado ou bloqueado
+          </div>
+          <div class="flex gap-3">
+            <input id="domainTestInput" type="text" placeholder="Cole uma URL para testar (ex.: https://m.youtube.com/watch?v=...)"
+              class="flex-1 bg-slate-900 border border-slate-700 rounded-2xl px-5 py-3 text-sm focus:outline-none focus:border-blue-500"
+              onkeypress="if (event.key === 'Enter') testDomainUrl();" />
+            <button onclick="testDomainUrl()"
+              class="bg-blue-600 hover:bg-blue-700 px-6 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap">
+              Testar
+            </button>
+          </div>
+          <div id="domainTestResult" class="hidden mt-3 text-sm px-4 py-3 rounded-2xl"></div>
+        </div>
+
+        <!-- Search -->
+        <div class="flex justify-between items-center mb-4">
+          <div class="relative flex-1 max-w-xs">
+            <input id="domainSearchInput" type="text" placeholder="Buscar domínio..."
+              class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-5 py-3 pl-12 focus:outline-none focus:border-emerald-500"
+              oninput="filterDomainsTable()" />
+            <i class="fas fa-search absolute left-4 top-4 text-slate-500"></i>
+          </div>
+          <button onclick="loadDomains()"
+            class="bg-slate-700 hover:bg-slate-600 px-5 py-3 rounded-2xl flex items-center gap-2 transition ml-4">
+            <i class="fas fa-sync"></i> Atualizar
+          </button>
+        </div>
+
+        <!-- Table -->
+        <div class="bg-slate-800 rounded-3xl overflow-hidden">
+          <table class="w-full">
+            <thead>
+              <tr class="border-b border-slate-700">
+                <th class="text-left py-5 px-8 font-medium text-slate-400">DOMÍNIO PERMITIDO</th>
+                <th class="text-right py-5 px-8 font-medium text-slate-400 w-40">AÇÕES</th>
+              </tr>
+            </thead>
+            <tbody id="domainList" class="divide-y divide-slate-700"></tbody>
           </table>
         </div>
       </div>
@@ -342,6 +428,8 @@
     <script>
       const API_URL = window.location.origin || "http://localhost:3333";
       let allWords = [];
+      let allDomains = [];
+      let domainSuggestions = [];
       let logsInterval = null;
       let messagesInterval = null;
       let messagesSearchTimer = null;
@@ -360,7 +448,7 @@
 
       // ============ TABS ============
       function switchTab(tab) {
-        ["palavras", "mensagens", "logs", "restricoes", "regras"].forEach((s) => {
+        ["palavras", "dominios", "mensagens", "logs", "restricoes", "regras"].forEach((s) => {
           document.getElementById(`section-${s}`).classList.toggle("hidden", s !== tab);
           const btn = document.getElementById(`tab-btn-${s}`);
           btn.className = s === tab
@@ -370,6 +458,7 @@
 
         clearInterval(logsInterval);
         clearInterval(messagesInterval);
+        if (tab === "dominios") loadDomains();
         if (tab === "mensagens") {
           loadMessages();
           messagesInterval = setInterval(loadMessages, 15000);
@@ -462,6 +551,150 @@
       function filterTable() {
         const search = document.getElementById("searchInput").value.toLowerCase().trim();
         renderTable(search ? allWords.filter((w) => w.value.toLowerCase().includes(search)) : allWords);
+      }
+
+      // ============ DOMÍNIOS PERMITIDOS ============
+      async function loadDomains() {
+        try {
+          const res = await fetch(`${API_URL}/dominios`);
+          const data = await res.json();
+          if (!data.success) throw new Error(data.error);
+          allDomains = data.data || [];
+          domainSuggestions = data.suggestions || [];
+          document.getElementById("domainCount").textContent = data.total ?? allDomains.length;
+          renderDomainSuggestions();
+          filterDomainsTable();
+        } catch {
+          showToast("Erro ao carregar domínios permitidos.", "error");
+        }
+      }
+
+      function renderDomainSuggestions() {
+        const container = document.getElementById("domainSuggestions");
+        container.innerHTML = "";
+        const activeSet = new Set(allDomains.map((d) => d.domain));
+
+        domainSuggestions.forEach((domain) => {
+          const alreadyAdded = activeSet.has(domain);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.disabled = alreadyAdded;
+          btn.className = alreadyAdded
+            ? "px-3 py-1.5 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 cursor-default"
+            : "px-3 py-1.5 rounded-xl text-xs font-mono bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700 transition";
+          btn.textContent = alreadyAdded ? `✓ ${domain}` : `+ ${domain}`;
+          if (!alreadyAdded) {
+            btn.addEventListener("click", () => addDomain(domain));
+          }
+          container.appendChild(btn);
+        });
+      }
+
+      function renderDomainsTable(filteredDomains = allDomains) {
+        const tbody = document.getElementById("domainList");
+        tbody.innerHTML = "";
+        if (filteredDomains.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="2" class="text-center py-16 text-slate-500">Nenhum domínio liberado — todos os links estão bloqueados</td></tr>`;
+          return;
+        }
+        filteredDomains.forEach((item) => {
+          const row = document.createElement("tr");
+          row.className = "group";
+
+          const tdDomain = document.createElement("td");
+          tdDomain.className = "px-8 py-5 font-mono text-lg text-emerald-300";
+          tdDomain.textContent = item.domain;
+
+          const tdAction = document.createElement("td");
+          tdAction.className = "px-8 py-5 text-right";
+
+          const btn = document.createElement("button");
+          btn.className = "bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 px-5 py-2 rounded-2xl transition-all text-sm";
+          btn.addEventListener("click", () => deleteDomain(item.key, item.domain));
+          btn.innerHTML = '<i class="fas fa-trash mr-1.5"></i>Remover';
+
+          tdAction.appendChild(btn);
+          row.append(tdDomain, tdAction);
+          tbody.appendChild(row);
+        });
+      }
+
+      function filterDomainsTable() {
+        const search = document.getElementById("domainSearchInput").value.toLowerCase().trim();
+        renderDomainsTable(
+          search ? allDomains.filter((d) => d.domain.toLowerCase().includes(search)) : allDomains,
+        );
+      }
+
+      async function addDomain(presetDomain) {
+        const input = document.getElementById("domainInput");
+        const value = typeof presetDomain === "string" ? presetDomain : input.value.trim();
+        if (!value) return;
+
+        try {
+          const res = await fetch(`${API_URL}/dominios`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ domain: value }),
+          });
+          const data = await res.json();
+          if (!data.success) {
+            showToast(data.error || "Erro ao liberar domínio", "error");
+            return;
+          }
+          showToast(data.message);
+          if (typeof presetDomain !== "string") input.value = "";
+          loadDomains();
+        } catch {
+          showToast("Erro de conexão com a API", "error");
+        }
+      }
+
+      async function deleteDomain(key, domain) {
+        if (!confirm(`Remover "${domain}" da whitelist? Links desse domínio voltarão a ser bloqueados.`)) return;
+        try {
+          const res = await fetch(`${API_URL}/dominios/${key}`, { method: "DELETE" });
+          const data = await res.json();
+          if (!data.success) {
+            showToast(data.error || "Erro ao remover domínio", "error");
+            return;
+          }
+          showToast(data.message);
+          loadDomains();
+        } catch {
+          showToast("Erro de conexão com a API", "error");
+        }
+      }
+
+      async function testDomainUrl() {
+        const input = document.getElementById("domainTestInput");
+        const resultEl = document.getElementById("domainTestResult");
+        const url = input.value.trim();
+        if (!url) return;
+
+        try {
+          const res = await fetch(`${API_URL}/dominios/testar`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url }),
+          });
+          const data = await res.json();
+          if (!data.success) {
+            showToast(data.error || "Erro ao testar URL", "error");
+            return;
+          }
+
+          resultEl.className = data.allowed
+            ? "mt-3 text-sm px-4 py-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
+            : "mt-3 text-sm px-4 py-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-300";
+          resultEl.textContent = data.allowed
+            ? `✅ LIBERADO — domínio detectado: ${data.domain}`
+            : data.domain
+              ? `🚫 BLOQUEADO — domínio "${data.domain}" não está na whitelist`
+              : "🚫 BLOQUEADO — link inválido ou protocolo não permitido";
+        } catch {
+          showToast("Erro de conexão com a API", "error");
+        }
       }
 
       // ============ MENSAGENS (COMO BOT) ============

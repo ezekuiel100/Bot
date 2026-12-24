@@ -12,6 +12,12 @@ const {
   validateStealthRestrictPayload,
   executeStealthModeration,
 } = require("./stealthModeration");
+const {
+  SUGGESTED_DOMAINS,
+  ensureAllowedDomainsSchema,
+  normalizeAllowedDomain,
+  checkUrlAgainstWhitelist,
+} = require("./domainWhitelist");
 
 function safeEqual(left, right) {
   const leftBuffer = Buffer.from(String(left));
@@ -59,6 +65,7 @@ function buildServer(options = {}) {
   }
 
   const db = options.db || require("./db");
+  ensureAllowedDomainsSchema(db);
   const fetchImpl = options.fetchImpl || fetch;
   const getTelegramBotToken = () =>
     options.telegramBotToken !== undefined
@@ -250,6 +257,95 @@ fastify.delete("/palavras/:key", async (request, reply) => {
 fastify.get("/palavras/count", async () => {
   const stmt = db.prepare("SELECT COUNT(*) as total FROM proibidas");
   return stmt.get();
+});
+
+// ====================== DOMÍNIOS PERMITIDOS (WHITELIST) ======================
+
+// Listar domínios liberados
+fastify.get("/dominios", async () => {
+  const data = db
+    .prepare(
+      "SELECT key, domain, created_at FROM dominios_permitidos ORDER BY domain ASC",
+    )
+    .all();
+  return {
+    success: true,
+    total: data.length,
+    data,
+    suggestions: SUGGESTED_DOMAINS,
+  };
+});
+
+// Adicionar domínio à whitelist
+fastify.post("/dominios", async (request, reply) => {
+  const body = getBodyObject(request.body);
+  const rawDomain = body.domain ?? body.value ?? "";
+  const domain = normalizeAllowedDomain(rawDomain);
+
+  if (!domain) {
+    reply.code(400);
+    return {
+      success: false,
+      error: "Informe um domínio válido (ex.: youtube.com ou instagram.com)",
+    };
+  }
+
+  try {
+    db.prepare(
+      "INSERT INTO dominios_permitidos (domain, created_at) VALUES (?, ?)",
+    ).run(domain, Date.now());
+    return {
+      success: true,
+      domain,
+      message: `Domínio "${domain}" liberado!`,
+    };
+  } catch (err) {
+    if (err.message.includes("UNIQUE")) {
+      reply.code(409);
+      return { success: false, error: "Esse domínio já está liberado" };
+    }
+    reply.code(500);
+    return { success: false, error: err.message };
+  }
+});
+
+// Remover domínio da whitelist
+fastify.delete("/dominios/:key", async (request, reply) => {
+  const key = Number(request.params.key);
+  if (!Number.isSafeInteger(key) || key <= 0) {
+    reply.code(400);
+    return { success: false, error: "Identificador de domínio inválido" };
+  }
+
+  const result = db
+    .prepare("DELETE FROM dominios_permitidos WHERE key = ?")
+    .run(key);
+
+  if (result.changes === 0) {
+    reply.code(404);
+    return { success: false, error: "Domínio não encontrado" };
+  }
+
+  return { success: true, message: "Domínio removido da whitelist" };
+});
+
+// Testar se uma URL é permitida ou bloqueada pela whitelist atual
+fastify.post("/dominios/testar", async (request, reply) => {
+  const { url } = getBodyObject(request.body);
+  const trimmed = typeof url === "string" ? url.trim() : "";
+
+  if (!trimmed) {
+    reply.code(400);
+    return { success: false, error: "Informe uma URL para testar" };
+  }
+
+  const allowedDomains = db
+    .prepare("SELECT domain FROM dominios_permitidos")
+    .all()
+    .map((row) => row.domain);
+
+  const result = checkUrlAgainstWhitelist(trimmed, allowedDomains);
+  return { success: true, ...result };
 });
 
 // ====================== REGRAS ======================
