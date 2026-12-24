@@ -332,11 +332,15 @@ bot.onText(/\/banir (.+)/, async (msg, match) => {
 });
 
 async function isGroupAdmin(msg) {
+  if (msg.sender_chat && msg.sender_chat.id === msg.chat.id) return true;
+  if (!msg.from?.id) return false;
   const admins = await GetGroupAdmins(msg);
-  return (
-    admins.includes(msg.from.id) ||
-    (msg.sender_chat && msg.sender_chat.id === msg.chat.id)
-  );
+  return admins.includes(msg.from.id);
+}
+
+async function isExemptFromModeration(msg) {
+  if (!msg.from || msg.from.is_bot) return true;
+  return isGroupAdmin(msg);
 }
 
 bot.onText(/^\/regras(?:@\w+)?(?:\s|$)/i, async (msg) => {
@@ -561,9 +565,12 @@ bot.onText(/\/report(?:@\w+)?(?:\s|$)/i, async (msg) => {
 });
 
 bot.on("message", async (msg) => {
+  if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") {
+    return;
+  }
+
   const chatId = msg.chat.id;
   const messageId = msg.message_id;
-
 
   trackKnownMember(msg);
   trackReportableMessage(msg);
@@ -579,6 +586,10 @@ bot.on("message", async (msg) => {
     bot.deleteMessage(chatId, messageId).catch((err) => {
       console.error("Erro ao apagar mensagem de saída:", err);
     });
+    return;
+  }
+
+  if (await isExemptFromModeration(msg)) {
     return;
   }
 
@@ -623,18 +634,13 @@ function messageHasLink(msg) {
 }
 
 function DeleteGroupMessage(msg, alertText) {
-  GetGroupAdmins(msg)
-    .then((adm) => {
-      if (adm.includes(msg.from.id) || msg.from.is_bot) return;
-      bot
-        .sendMessage(msg.chat.id, alertText)
-        .catch((err) => console.error("Erro ao enviar alerta:", err.message));
-      bot
-        .deleteMessage(msg.chat.id, msg.message_id)
-        .then(() => clearMessageReports(msg.chat.id, msg.message_id))
-        .catch((err) => console.error("Erro ao apagar mensagem:", err.message));
-    })
-    .catch((err) => console.error("Erro ao obter admins:", err.message));
+  bot
+    .sendMessage(msg.chat.id, alertText)
+    .catch((err) => console.error("Erro ao enviar alerta:", err.message));
+  bot
+    .deleteMessage(msg.chat.id, msg.message_id)
+    .then(() => clearMessageReports(msg.chat.id, msg.message_id))
+    .catch((err) => console.error("Erro ao apagar mensagem:", err.message));
 }
 
 async function GetGroupAdmins(msg) {
@@ -654,6 +660,8 @@ async function GetGroupAdmins(msg) {
 }
 
 function restrictChatMember(msg, duration = 86400, reason = "Motivo não informado") {
+  if (!msg.from?.id) return;
+
   const seconds = Math.floor(Date.now() / 1000);
 
   bot
