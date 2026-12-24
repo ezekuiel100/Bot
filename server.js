@@ -17,6 +17,7 @@ const {
 // ====================== BANCO ======================
 const db = new DatabaseSync("/app/data/database.db");
 
+db.exec("PRAGMA busy_timeout = 5000");
 db.exec("PRAGMA journal_mode = WAL");
 
 db.exec(`

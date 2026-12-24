@@ -78,6 +78,23 @@ test("ensurePostagensSchema migra tabela antiga sem coluna timestamp", () => {
   assert.ok(columns.includes("timestamp"));
 });
 
+test("ensurePostagensSchema ignora corrida de duplicate column name entre processos", () => {
+  const fakeDb = {
+    exec(sql) {
+      if (/ALTER TABLE/i.test(sql)) {
+        throw new Error("duplicate column name: timestamp");
+      }
+    },
+    prepare() {
+      return {
+        all: () => [{ name: "chat_id" }, { name: "message_id" }],
+      };
+    },
+  };
+
+  assert.doesNotThrow(() => ensurePostagensSchema(fakeDb));
+});
+
 test("validateStealthRestrictPayload aplica padrões e valida campos", () => {
   const valid = validateStealthRestrictPayload({
     chat_id: -100123456,

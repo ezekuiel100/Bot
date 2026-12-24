@@ -10,6 +10,8 @@ const BOT_ALERT_PRESETS = {
 };
 
 function ensurePostagensSchema(db) {
+  db.exec("PRAGMA busy_timeout = 5000");
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS postagens_conhecidas (
       chat_id INTEGER NOT NULL,
@@ -29,7 +31,14 @@ function ensurePostagensSchema(db) {
     .map((column) => column.name);
 
   if (!columns.includes("timestamp")) {
-    db.exec("ALTER TABLE postagens_conhecidas ADD COLUMN timestamp INTEGER");
+    try {
+      db.exec("ALTER TABLE postagens_conhecidas ADD COLUMN timestamp INTEGER");
+    } catch (err) {
+      // Outro processo (main.js / server.js) pode ter adicionado a coluna ao mesmo tempo.
+      if (!/duplicate column name/i.test(err.message)) {
+        throw err;
+      }
+    }
   }
 }
 

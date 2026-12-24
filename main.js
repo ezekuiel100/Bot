@@ -68,6 +68,7 @@ function invalidateWordsCache() {
   wordsCacheExpiresAt = 0;
 }
 
+database.exec("PRAGMA busy_timeout = 5000");
 database.exec("PRAGMA journal_mode = WAL");
 
 database.exec(`CREATE TABLE IF NOT EXISTS proibidas (
@@ -146,11 +147,12 @@ function reactionListHasReport(reactions = []) {
 }
 
 function trackReportableMessage(msg) {
+  const isOtherBot = msg.from?.is_bot && msg.from.id !== 1087968824;
   if (
     (msg.chat.type !== "group" && msg.chat.type !== "supergroup") ||
     msg.new_chat_members ||
     msg.left_chat_member ||
-    msg.from?.is_bot
+    isOtherBot
   ) {
     return;
   }
