@@ -305,29 +305,75 @@ function insertLog(action, msg) {
   }
 }
 
-bot.onText(/\/banir (.+)/, async (msg, match) => {
+bot.onText(/^\/banir(?:@\w+)?(?:\s+([\s\S]+))?$/i, async (msg, match) => {
   const chatId = msg.chat.id;
-  const userId = msg.from.id;
-  const palavra = normalizeFancyText(match[1]).trim();
-  if (!isUsableBannedCompact(compactForWordMatch(palavra))) {
+
+  if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") return;
+  if (!(await isGroupAdmin(msg))) return;
+
+  const replyOptions = { reply_to_message_id: msg.message_id };
+  const palavra = normalizeFancyText(match[1] || "").trim();
+
+  if (!palavra) {
+    await bot
+      .sendMessage(
+        chatId,
+        "Use /banir seguido da palavra ou frase que deseja proibir.",
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /banir:", err.message));
     return;
   }
 
-  const admins = await GetGroupAdmins(msg);
-  const isAnonymousAdmin =
-    userId === 1087968824 && msg.sender_chat && msg.sender_chat.id === chatId;
+  if (!isUsableBannedCompact(compactForWordMatch(palavra))) {
+    await bot
+      .sendMessage(
+        chatId,
+        "Palavra curta demais ou inválida para banir (use ao menos 2 caracteres ou um emoji).",
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /banir:", err.message));
+    return;
+  }
 
-  if (admins.includes(userId) || isAnonymousAdmin) {
-    try {
-      const insert = database.prepare(
-        "INSERT INTO proibidas (value) VALUES (?)",
-      );
-      insert.run(palavra);
-      invalidateWordsCache();
-      console.log("Nova palavra proibida adicionada");
-    } catch (err) {
-      console.log(err.message);
+  try {
+    const result = database
+      .prepare("INSERT OR IGNORE INTO proibidas (value) VALUES (?)")
+      .run(palavra);
+
+    if (result.changes === 0) {
+      await bot
+        .sendMessage(
+          chatId,
+          `A palavra "${palavra}" já está na lista de proibidas.`,
+          replyOptions,
+        )
+        .catch((err) =>
+          console.error("Erro ao responder /banir:", err.message),
+        );
+      return;
     }
+
+    invalidateWordsCache();
+    console.log("Nova palavra proibida adicionada");
+    await bot
+      .sendMessage(
+        chatId,
+        `✅ Palavra proibida adicionada: "${palavra}"`,
+        replyOptions,
+      )
+      .catch((err) => console.error("Erro ao responder /banir:", err.message));
+  } catch (err) {
+    console.error("Erro ao adicionar palavra proibida:", err.message);
+    await bot
+      .sendMessage(
+        chatId,
+        "Não foi possível adicionar a palavra proibida agora.",
+        replyOptions,
+      )
+      .catch((sendErr) =>
+        console.error("Erro ao responder /banir:", sendErr.message),
+      );
   }
 });
 
