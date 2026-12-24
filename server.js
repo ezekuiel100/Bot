@@ -635,9 +635,40 @@ fastify.post("/unrestrict", async (request, reply) => {
   return fastify;
 }
 
+function setupGracefulShutdown(fastify, db, processObj = process) {
+  let shuttingDown = false;
+
+  const handleSignal = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Sinal ${signal} recebido. Encerrando painel com segurança...`);
+    try {
+      await fastify.close();
+      if (typeof db?.close === "function") {
+        db.close();
+      }
+      processObj.exit(0);
+    } catch (err) {
+      console.error("Erro durante encerramento do painel:", err);
+      processObj.exit(1);
+    }
+  };
+
+  processObj.on("SIGINT", handleSignal);
+  processObj.on("SIGTERM", handleSignal);
+
+  return () => {
+    processObj.off("SIGINT", handleSignal);
+    processObj.off("SIGTERM", handleSignal);
+  };
+}
+
 // ====================== INICIAR ======================
 if (require.main === module || Boolean(process.env.pm_id)) {
-  const fastify = buildServer();
+  const db = require("./db");
+  const fastify = buildServer({ db });
+  setupGracefulShutdown(fastify, db);
+
   const configuredPort = Number.parseInt(process.env.PORT || "3333", 10);
   const port =
     Number.isInteger(configuredPort) && configuredPort > 0
@@ -659,4 +690,5 @@ module.exports = {
   buildServer,
   parseCorsOrigin,
   safeEqual,
+  setupGracefulShutdown,
 };

@@ -815,6 +815,35 @@ function restrictChatMember(msg, duration = 86400, reason = "Motivo não informa
     .catch((err) => console.error("Erro ao restringir membro:", err.message));
 }
 
+  let shutdownPromise = null;
+  async function shutdown() {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      try {
+        cleanupScheduler?.stop();
+      } catch (err) {
+        console.error("Erro ao parar limpeza periódica:", err.message);
+      }
+
+      if (typeof bot.stopPolling === "function") {
+        try {
+          await bot.stopPolling();
+        } catch (err) {
+          console.error("Erro ao parar polling do bot:", err.message);
+        }
+      }
+
+      if (typeof database.close === "function") {
+        try {
+          database.close();
+        } catch (err) {
+          console.error("Erro ao fechar banco SQLite:", err.message);
+        }
+      }
+    })();
+    return shutdownPromise;
+  }
+
   return {
     bot,
     database,
@@ -835,11 +864,38 @@ function restrictChatMember(msg, duration = 86400, reason = "Motivo não informa
     restrictChatMember,
     cleanupScheduler,
     stopCleanup: () => cleanupScheduler?.stop(),
+    shutdown,
+  };
+}
+
+function setupGracefulShutdown(app, processObj = process) {
+  let shuttingDown = false;
+
+  const handleSignal = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Sinal ${signal} recebido. Encerrando bot com segurança...`);
+    try {
+      await app.shutdown();
+      processObj.exit(0);
+    } catch (err) {
+      console.error("Erro durante encerramento do bot:", err);
+      processObj.exit(1);
+    }
+  };
+
+  processObj.on("SIGINT", handleSignal);
+  processObj.on("SIGTERM", handleSignal);
+
+  return () => {
+    processObj.off("SIGINT", handleSignal);
+    processObj.off("SIGTERM", handleSignal);
   };
 }
 
 if (require.main === module || Boolean(process.env.pm_id)) {
-  createBotApp();
+  const app = createBotApp();
+  setupGracefulShutdown(app);
 }
 
 module.exports = {
@@ -849,4 +905,5 @@ module.exports = {
   messageIsForwarded,
   parseReportThreshold,
   createBotApp,
+  setupGracefulShutdown,
 };

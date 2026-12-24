@@ -1,7 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 
-const { buildServer, parseCorsOrigin, safeEqual } = require("../server");
+const {
+  buildServer,
+  parseCorsOrigin,
+  safeEqual,
+  setupGracefulShutdown,
+} = require("../server");
 
 const DB_MODULE_PATH = require.resolve("../db");
 
@@ -626,5 +632,50 @@ test("POST /ban e POST /unrestrict validam entradas, chamam Telegram API e trata
     assert.equal(networkErr.json().error, "falha de rede");
   } finally {
     await ctx.close();
+  }
+});
+
+test("graceful shutdown do painel fecha Fastify e SQLite em SIGTERM/SIGINT", async () => {
+  const ctx = createTestApp();
+  let fastifyCloseCalls = 0;
+  let dbCloseCalls = 0;
+
+  const originalFastifyClose = ctx.app.close.bind(ctx.app);
+  ctx.app.close = async () => {
+    fastifyCloseCalls += 1;
+    return originalFastifyClose();
+  };
+
+  const originalDbClose = ctx.db.close.bind(ctx.db);
+  ctx.db.close = () => {
+    dbCloseCalls += 1;
+    return originalDbClose();
+  };
+
+  const fakeProcess = new EventEmitter();
+  const exitCodes = [];
+  let resolveExit;
+  const exited = new Promise((resolve) => {
+    resolveExit = resolve;
+  });
+  fakeProcess.exit = (code) => {
+    exitCodes.push(code);
+    resolveExit(code);
+  };
+
+  const detach = setupGracefulShutdown(ctx.app, ctx.db, fakeProcess);
+  try {
+    fakeProcess.emit("SIGINT", "SIGINT");
+    fakeProcess.emit("SIGTERM", "SIGTERM");
+
+    const code = await exited;
+    assert.equal(code, 0);
+    assert.deepEqual(exitCodes, [0]);
+    assert.equal(fastifyCloseCalls, 1);
+    assert.equal(dbCloseCalls, 1);
+  } finally {
+    detach();
+    if (fastifyCloseCalls === 0) await originalFastifyClose();
+    if (dbCloseCalls === 0) originalDbClose();
   }
 });

@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -12,6 +13,7 @@ const {
   messageIsForwarded,
   parseReportThreshold,
   createBotApp,
+  setupGracefulShutdown,
 } = require("../main");
 
 const DB_MODULE_PATH = require.resolve("../db");
@@ -569,5 +571,50 @@ test("/report e reação 🚨 combinam denúncias únicas e removem + restringem
     assert.match(restricao.reason, /Limite de denúncias atingido/);
   } finally {
     db.close();
+  }
+});
+
+test("graceful shutdown do bot para polling, limpeza e fecha SQLite em SIGTERM/SIGINT", async () => {
+  const db = createMemoryDb();
+  let stopPollingCalls = 0;
+  let dbCloseCalls = 0;
+
+  const originalClose = db.close.bind(db);
+  db.close = () => {
+    dbCloseCalls += 1;
+    return originalClose();
+  };
+
+  const bot = createMockBot();
+  bot.stopPolling = async () => {
+    stopPollingCalls += 1;
+  };
+
+  const app = createBotApp({ bot, database: db, enableCleanup: true });
+  const fakeProcess = new EventEmitter();
+  const exitCodes = [];
+  let resolveExit;
+  const exited = new Promise((resolve) => {
+    resolveExit = resolve;
+  });
+  fakeProcess.exit = (code) => {
+    exitCodes.push(code);
+    resolveExit(code);
+  };
+
+  const detach = setupGracefulShutdown(app, fakeProcess);
+  try {
+    fakeProcess.emit("SIGTERM", "SIGTERM");
+    // Segundo sinal simultâneo deve ser ignorado (idempotente)
+    fakeProcess.emit("SIGINT", "SIGINT");
+
+    const code = await exited;
+    assert.equal(code, 0);
+    assert.deepEqual(exitCodes, [0]);
+    assert.equal(stopPollingCalls, 1);
+    assert.equal(dbCloseCalls, 1);
+  } finally {
+    detach();
+    if (dbCloseCalls === 0) originalClose();
   }
 });
