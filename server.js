@@ -2,97 +2,16 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const fastify = require("fastify")({ logger: true });
 const cors = require("@fastify/cors");
-const { DatabaseSync } = require("node:sqlite");
+const db = require("./db");
 const {
   normalizeFancyText,
   compactForWordMatch,
   isUsableBannedCompact,
 } = require("./normalizeFancyText");
 const {
-  ensurePostagensSchema,
   validateStealthRestrictPayload,
   executeStealthModeration,
 } = require("./stealthModeration");
-
-// ====================== BANCO ======================
-const db = new DatabaseSync("/app/data/database.db");
-
-db.exec("PRAGMA busy_timeout = 5000");
-db.exec("PRAGMA journal_mode = WAL");
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS proibidas (
-    key INTEGER PRIMARY KEY,
-    value TEXT UNIQUE NOT NULL
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS logs (
-    id INTEGER PRIMARY KEY,
-    timestamp INTEGER NOT NULL,
-    action TEXT NOT NULL,
-    user_id INTEGER,
-    username TEXT,
-    message_text TEXT,
-    chat_id INTEGER
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS restricoes (
-    id INTEGER PRIMARY KEY,
-    timestamp INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    username TEXT,
-    reason TEXT NOT NULL,
-    chat_id INTEGER NOT NULL
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS membros_conhecidos (
-    chat_id INTEGER NOT NULL,
-    chat_title TEXT,
-    user_id INTEGER NOT NULL,
-    username TEXT,
-    first_name TEXT,
-    last_seen_at INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, user_id)
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS regras (
-    chat_id INTEGER PRIMARY KEY,
-    texto TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS reports (
-    chat_id INTEGER NOT NULL,
-    message_id INTEGER NOT NULL,
-    reporter_id INTEGER NOT NULL,
-    target_user_id INTEGER,
-    timestamp INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, message_id, reporter_id)
-  ) STRICT;
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS reaction_reports (
-    chat_id INTEGER NOT NULL,
-    message_id INTEGER NOT NULL,
-    reporter_id INTEGER NOT NULL,
-    target_user_id INTEGER,
-    timestamp INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, message_id, reporter_id)
-  ) STRICT;
-`);
-
-ensurePostagensSchema(db);
 
 // ====================== AUTENTICAÇÃO ======================
 const adminUsername = process.env.ADMIN_USERNAME || "admin";
@@ -144,8 +63,18 @@ fastify.addHook("onRequest", async (request, reply) => {
 });
 
 // ====================== CORS ======================
+const rawCorsOrigin = process.env.CORS_ORIGIN?.trim();
+const corsOrigin = rawCorsOrigin
+  ? rawCorsOrigin.includes(",")
+    ? rawCorsOrigin
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean)
+    : rawCorsOrigin
+  : "http://tc0ccgks8swswkkccc0kwc8s.168.231.91.32.sslip.io";
+
 fastify.register(cors, {
-  origin: "http://tc0ccgks8swswkkccc0kwc8s.168.231.91.32.sslip.io",
+  origin: corsOrigin,
 });
 
 // Servir arquivos estáticos apenas da pasta public/ (css, imagens, html)
@@ -504,7 +433,13 @@ fastify.post("/unrestrict", async (request, reply) => {
 });
 
 // ====================== INICIAR ======================
-fastify.listen({ port: 3333, host: "0.0.0.0" }, (err, address) => {
+const configuredPort = Number.parseInt(process.env.PORT || "3333", 10);
+const port =
+  Number.isInteger(configuredPort) && configuredPort > 0
+    ? configuredPort
+    : 3333;
+
+fastify.listen({ port, host: "0.0.0.0" }, (err, address) => {
   if (err) {
     console.error(err);
     process.exit(1);
