@@ -15,7 +15,7 @@ const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN;
 const bot = new TelegramBot(telegramBotToken, {
   polling: {
     params: {
-      allowed_updates: ["message", "message_reaction"],
+      allowed_updates: ["message", "edited_message", "message_reaction"],
     },
   },
 });
@@ -564,7 +564,7 @@ bot.onText(/\/report(?:@\w+)?(?:\s|$)/i, async (msg) => {
   }
 });
 
-bot.on("message", async (msg) => {
+async function handleGroupMessage(msg) {
   if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") {
     return;
   }
@@ -622,7 +622,10 @@ bot.on("message", async (msg) => {
     DeleteGroupMessage(msg, linkAlert);
     restrictChatMember(msg, 500000, "Envio de link proibido");
   }
-});
+}
+
+bot.on("message", handleGroupMessage);
+bot.on("edited_message", handleGroupMessage);
 
 function messageHasLink(msg) {
   const linkTypes = new Set(["url", "text_link"]);
