@@ -1,5 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 
 const {
   REPORT_REACTION,
@@ -311,6 +315,53 @@ test("caches de admins e palavras respeitam TTL, invalidação e fallback em err
     assert.equal(bot.calls.getChatAdministrators.length, 2);
   } finally {
     db.close();
+  }
+});
+
+test("cache de palavras sincroniza imediatamente via PRAGMA data_version quando outro processo altera o banco", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-words-cache-"));
+  const dbFile = path.join(tempDir, "database.db");
+  const previousDbPath = process.env.DB_PATH;
+  let botDb;
+  let panelDb;
+
+  try {
+    process.env.DB_PATH = dbFile;
+    delete require.cache[DB_MODULE_PATH];
+    botDb = require("../db");
+    delete require.cache[DB_MODULE_PATH];
+
+    panelDb = new DatabaseSync(dbFile);
+    panelDb.exec("PRAGMA busy_timeout = 5000");
+
+    const bot = createMockBot();
+    const fixedNow = 10000;
+    const app = createBotApp({
+      bot,
+      database: botDb,
+      now: () => fixedNow,
+      wordsTtl: 60 * 1000,
+      enableCleanup: false,
+    });
+
+    assert.deepEqual(app.getProibidas(), []);
+
+    // Outro processo (painel) adiciona uma palavra -> cache invalida na hora, sem avançar o relógio
+    panelDb.prepare("INSERT INTO proibidas (value) VALUES (?)").run("fraude");
+    assert.deepEqual(app.getProibidas(), ["fraude"]);
+
+    // Outro processo remove a palavra -> cache invalida na hora novamente
+    panelDb.prepare("DELETE FROM proibidas WHERE value = ?").run("fraude");
+    assert.deepEqual(app.getProibidas(), []);
+  } finally {
+    if (previousDbPath === undefined) {
+      delete process.env.DB_PATH;
+    } else {
+      process.env.DB_PATH = previousDbPath;
+    }
+    panelDb?.close();
+    botDb?.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
 

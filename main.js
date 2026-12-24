@@ -90,20 +90,33 @@ function createBotApp(options = {}) {
 
   let wordsCache = null;
   let wordsCacheExpiresAt = 0;
+  let wordsCacheDataVersion = null;
   const WORDS_TTL = options.wordsTtl ?? 60 * 1000;
+  const getDataVersionStmt = database.prepare("PRAGMA data_version");
+  const selectProibidasStmt = database.prepare("SELECT value FROM proibidas");
+
+  function getDatabaseDataVersion() {
+    return getDataVersionStmt.get()?.data_version ?? null;
+  }
 
   function getProibidas() {
-    if (wordsCache && now() < wordsCacheExpiresAt) return wordsCache;
-    wordsCache = database
-      .prepare("SELECT value FROM proibidas")
-      .all()
-      .map((r) => r.value);
+    const dataVersion = getDatabaseDataVersion();
+    if (
+      wordsCache &&
+      now() < wordsCacheExpiresAt &&
+      dataVersion === wordsCacheDataVersion
+    ) {
+      return wordsCache;
+    }
+    wordsCache = selectProibidasStmt.all().map((r) => r.value);
+    wordsCacheDataVersion = dataVersion;
     wordsCacheExpiresAt = now() + WORDS_TTL;
     return wordsCache;
   }
 
   function invalidateWordsCache() {
     wordsCacheExpiresAt = 0;
+    wordsCacheDataVersion = null;
   }
 
 function trackReportableMessage(msg) {
