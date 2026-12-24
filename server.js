@@ -39,6 +39,10 @@ function parsePositiveInt(value, fallback) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function getBodyObject(body) {
+  return body && typeof body === "object" && !Array.isArray(body) ? body : {};
+}
+
 function buildServer(options = {}) {
   // ====================== AUTENTICAÇÃO ======================
   const adminUsername =
@@ -164,9 +168,9 @@ fastify.get("/palavras", async (request, reply) => {
 
 // Adicionar
 fastify.post("/palavras", async (request, reply) => {
-  const { value } = request.body;
+  const { value } = getBodyObject(request.body);
 
-  if (!value || !value.trim()) {
+  if (typeof value !== "string" || !value.trim()) {
     reply.code(400);
     return { success: false, error: "Valor é obrigatório" };
   }
@@ -409,7 +413,7 @@ fastify.get("/restricoes", async () => {
 
 // Banir permanentemente um usuário via Telegram API
 fastify.post("/ban", async (request, reply) => {
-  const { chat_id, user_id } = request.body;
+  const { chat_id, user_id } = getBodyObject(request.body);
   if (!chat_id || !user_id) {
     reply.code(400);
     return { success: false, error: "chat_id e user_id são obrigatórios" };
@@ -441,7 +445,7 @@ fastify.post("/ban", async (request, reply) => {
 
 // Remover restrição de um usuário via Telegram API
 fastify.post("/unrestrict", async (request, reply) => {
-  const { chat_id, user_id } = request.body;
+  const { chat_id, user_id } = getBodyObject(request.body);
 
   if (!chat_id || !user_id) {
     reply.code(400);

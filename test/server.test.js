@@ -166,6 +166,21 @@ test("rate limit bloqueia força bruta no Basic Auth com 429 e libera OPTIONS", 
 test("CRUD de /palavras e /palavras/count normaliza, valida e evita duplicatas", async () => {
   const ctx = createTestApp();
   try {
+    const missingBody = await ctx.app.inject({
+      method: "POST",
+      url: "/palavras",
+      headers: ctx.authHeaders,
+    });
+    assert.equal(missingBody.statusCode, 400);
+
+    const nonStringValue = await ctx.app.inject({
+      method: "POST",
+      url: "/palavras",
+      headers: ctx.authHeaders,
+      payload: { value: 123 },
+    });
+    assert.equal(nonStringValue.statusCode, 400);
+
     const emptyBody = await ctx.app.inject({
       method: "POST",
       url: "/palavras",
@@ -514,6 +529,20 @@ test("POST /ban e POST /unrestrict validam entradas, chamam Telegram API e trata
   });
 
   try {
+    const emptyBanBody = await ctx.app.inject({
+      method: "POST",
+      url: "/ban",
+      headers: ctx.authHeaders,
+    });
+    assert.equal(emptyBanBody.statusCode, 400);
+
+    const emptyUnrestrictBody = await ctx.app.inject({
+      method: "POST",
+      url: "/unrestrict",
+      headers: ctx.authHeaders,
+    });
+    assert.equal(emptyUnrestrictBody.statusCode, 400);
+
     const missingBan = await ctx.app.inject({
       method: "POST",
       url: "/ban",
