@@ -1,8 +1,7 @@
 const path = require("node:path");
 const crypto = require("node:crypto");
-const fastify = require("fastify")({ logger: true });
+const Fastify = require("fastify");
 const cors = require("@fastify/cors");
-const db = require("./db");
 const {
   normalizeFancyText,
   compactForWordMatch,
@@ -13,16 +12,6 @@ const {
   executeStealthModeration,
 } = require("./stealthModeration");
 
-// ====================== AUTENTICAÇÃO ======================
-const adminUsername = process.env.ADMIN_USERNAME || "admin";
-const adminPassword = process.env.ADMIN_PASSWORD;
-
-if (!adminPassword) {
-  throw new Error(
-    "ADMIN_PASSWORD não configurada. Defina uma senha forte para iniciar o painel.",
-  );
-}
-
 function safeEqual(left, right) {
   const leftBuffer = Buffer.from(String(left));
   const rightBuffer = Buffer.from(String(right));
@@ -31,57 +20,89 @@ function safeEqual(left, right) {
   return crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
-fastify.addHook("onRequest", async (request, reply) => {
-  // Preflight CORS não carrega credenciais e não executa ações administrativas.
-  if (request.method === "OPTIONS") return;
-
-  const authorization = request.headers.authorization;
-  if (!authorization?.startsWith("Basic ")) {
-    return reply
-      .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
-      .code(401)
-      .send({ success: false, error: "Autenticação obrigatória" });
+function parseCorsOrigin(rawCorsOrigin = process.env.CORS_ORIGIN) {
+  const trimmed = rawCorsOrigin?.trim();
+  if (!trimmed) {
+    return "http://tc0ccgks8swswkkccc0kwc8s.168.231.91.32.sslip.io";
   }
-
-  let credentials;
-  try {
-    credentials = Buffer.from(authorization.slice(6), "base64").toString("utf8");
-  } catch {
-    credentials = "";
-  }
-
-  const separatorIndex = credentials.indexOf(":");
-  const username = separatorIndex >= 0 ? credentials.slice(0, separatorIndex) : "";
-  const password = separatorIndex >= 0 ? credentials.slice(separatorIndex + 1) : "";
-
-  if (!safeEqual(username, adminUsername) || !safeEqual(password, adminPassword)) {
-    return reply
-      .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
-      .code(401)
-      .send({ success: false, error: "Credenciais inválidas" });
-  }
-});
-
-// ====================== CORS ======================
-const rawCorsOrigin = process.env.CORS_ORIGIN?.trim();
-const corsOrigin = rawCorsOrigin
-  ? rawCorsOrigin.includes(",")
-    ? rawCorsOrigin
+  return trimmed.includes(",")
+    ? trimmed
         .split(",")
         .map((origin) => origin.trim())
         .filter(Boolean)
-    : rawCorsOrigin
-  : "http://tc0ccgks8swswkkccc0kwc8s.168.231.91.32.sslip.io";
+    : trimmed;
+}
 
-fastify.register(cors, {
-  origin: corsOrigin,
-});
+function buildServer(options = {}) {
+  // ====================== AUTENTICAÇÃO ======================
+  const adminUsername =
+    options.adminUsername ?? process.env.ADMIN_USERNAME ?? "admin";
+  const adminPassword =
+    options.adminPassword !== undefined
+      ? options.adminPassword
+      : process.env.ADMIN_PASSWORD;
 
-// Servir arquivos estáticos apenas da pasta public/ (css, imagens, html)
-fastify.register(require("@fastify/static"), {
-  root: path.join(__dirname, "public"), // só o que for público
-  prefix: "/", // acessível na raiz
-});
+  if (!adminPassword) {
+    throw new Error(
+      "ADMIN_PASSWORD não configurada. Defina uma senha forte para iniciar o painel.",
+    );
+  }
+
+  const db = options.db || require("./db");
+  const fetchImpl = options.fetchImpl || fetch;
+  const getTelegramBotToken = () =>
+    options.telegramBotToken !== undefined
+      ? options.telegramBotToken
+      : process.env.TELEGRAM_BOT_TOKEN;
+
+  const fastify = Fastify({ logger: options.logger ?? true });
+
+  fastify.addHook("onRequest", async (request, reply) => {
+    // Preflight CORS não carrega credenciais e não executa ações administrativas.
+    if (request.method === "OPTIONS") return;
+
+    const authorization = request.headers.authorization;
+    if (!authorization?.startsWith("Basic ")) {
+      return reply
+        .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
+        .code(401)
+        .send({ success: false, error: "Autenticação obrigatória" });
+    }
+
+    let credentials;
+    try {
+      credentials = Buffer.from(authorization.slice(6), "base64").toString("utf8");
+    } catch {
+      credentials = "";
+    }
+
+    const separatorIndex = credentials.indexOf(":");
+    const username = separatorIndex >= 0 ? credentials.slice(0, separatorIndex) : "";
+    const password = separatorIndex >= 0 ? credentials.slice(separatorIndex + 1) : "";
+
+    if (!safeEqual(username, adminUsername) || !safeEqual(password, adminPassword)) {
+      return reply
+        .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
+        .code(401)
+        .send({ success: false, error: "Credenciais inválidas" });
+    }
+  });
+
+  // ====================== CORS ======================
+  const corsOrigin =
+    options.corsOrigin !== undefined
+      ? options.corsOrigin
+      : parseCorsOrigin(process.env.CORS_ORIGIN);
+
+  fastify.register(cors, {
+    origin: corsOrigin,
+  });
+
+  // Servir arquivos estáticos apenas da pasta public/ (css, imagens, html)
+  fastify.register(require("@fastify/static"), {
+    root: path.join(__dirname, "public"), // só o que for público
+    prefix: "/", // acessível na raiz
+  });
 
 // Servir o frontend HTML
 fastify.get("/", async (request, reply) => {
@@ -269,7 +290,7 @@ fastify.get("/mensagens", async (request, reply) => {
               p.timestamp
        FROM postagens_conhecidas p
        ${whereClause}
-       ORDER BY COALESCE(p.timestamp, 0) DESC, p.message_id DESC
+       ORDER BY p.timestamp DESC, p.message_id DESC
        LIMIT ?`,
     )
     .all(...params, safeLimit);
@@ -296,7 +317,7 @@ fastify.post("/mensagens/restringir", async (request, reply) => {
     return { success: false, error: validation.error };
   }
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = getTelegramBotToken();
   if (!token) {
     reply.code(500);
     return { success: false, error: "Token do bot não configurado no servidor" };
@@ -307,6 +328,7 @@ fastify.post("/mensagens/restringir", async (request, reply) => {
       db,
       token,
       input: validation.value,
+      fetchImpl,
     });
 
     if (!result.ok) {
@@ -360,14 +382,14 @@ fastify.post("/ban", async (request, reply) => {
     return { success: false, error: "chat_id e user_id são obrigatórios" };
   }
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = getTelegramBotToken();
   if (!token) {
     reply.code(500);
     return { success: false, error: "Token do bot não configurado no servidor" };
   }
 
   try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/banChatMember`, {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/banChatMember`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_id, user_id }),
@@ -393,14 +415,14 @@ fastify.post("/unrestrict", async (request, reply) => {
     return { success: false, error: "chat_id e user_id são obrigatórios" };
   }
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = getTelegramBotToken();
   if (!token) {
     reply.code(500);
     return { success: false, error: "Token do bot não configurado no servidor" };
   }
 
   try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/restrictChatMember`, {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/restrictChatMember`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -432,19 +454,31 @@ fastify.post("/unrestrict", async (request, reply) => {
   }
 });
 
-// ====================== INICIAR ======================
-const configuredPort = Number.parseInt(process.env.PORT || "3333", 10);
-const port =
-  Number.isInteger(configuredPort) && configuredPort > 0
-    ? configuredPort
-    : 3333;
+  return fastify;
+}
 
-fastify.listen({ port, host: "0.0.0.0" }, (err, address) => {
-  if (err) {
-    console.error(err);
-    process.exit(1);
-  }
-  console.log(`🚀 Servidor rodando em ${address}`);
-  console.log(`🌐 Frontend: ${address}`);
-  console.log(`🌐 API: ${address}/palavras`);
-});
+// ====================== INICIAR ======================
+if (require.main === module || Boolean(process.env.pm_id)) {
+  const fastify = buildServer();
+  const configuredPort = Number.parseInt(process.env.PORT || "3333", 10);
+  const port =
+    Number.isInteger(configuredPort) && configuredPort > 0
+      ? configuredPort
+      : 3333;
+
+  fastify.listen({ port, host: "0.0.0.0" }, (err, address) => {
+    if (err) {
+      console.error(err);
+      process.exit(1);
+    }
+    console.log(`🚀 Servidor rodando em ${address}`);
+    console.log(`🌐 Frontend: ${address}`);
+    console.log(`🌐 API: ${address}/palavras`);
+  });
+}
+
+module.exports = {
+  buildServer,
+  parseCorsOrigin,
+  safeEqual,
+};

@@ -40,6 +40,13 @@ function ensurePostagensSchema(db) {
       }
     }
   }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_postagens_chat_timestamp
+      ON postagens_conhecidas (chat_id, timestamp DESC, message_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_postagens_timestamp
+      ON postagens_conhecidas (timestamp DESC, message_id DESC);
+  `);
 }
 
 function validateStealthRestrictPayload(body = {}) {

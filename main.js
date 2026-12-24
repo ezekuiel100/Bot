@@ -1,69 +1,11 @@
 const TelegramBot = require("node-telegram-bot-api");
-const database = require("./db");
 const {
   normalizeFancyText,
   compactForWordMatch,
   matchesBannedWord,
   isUsableBannedCompact,
 } = require("./normalizeFancyText");
-
-const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN;
-
-const bot = new TelegramBot(telegramBotToken, {
-  polling: {
-    params: {
-      allowed_updates: ["message", "edited_message", "message_reaction"],
-    },
-  },
-});
-
-bot.on("polling_error", (err) => console.error("Polling error:", err.message));
-
-bot
-  .setMyCommands([
-    {
-      command: "report",
-      description: "Denunciar a mensagem respondida",
-    },
-    {
-      command: "regras",
-      description: "Mostrar as regras do grupo",
-    },
-  ])
-  .catch((err) => console.error("Erro ao cadastrar comando:", err.message));
-
-let linkAlert = "PROIBIDO LINKS NO GRUPO!";
-let forwardMessageAlert = "PROIBIDO ENCAMINHA MENSAGEM";
-
-const adminsCache = new Map();
-const ADMINS_TTL = 5 * 60 * 1000;
-const configuredReportThreshold = Number.parseInt(
-  process.env.REPORT_THRESHOLD || "5",
-  10,
-);
-const REPORT_THRESHOLD =
-  Number.isInteger(configuredReportThreshold) && configuredReportThreshold > 0
-    ? configuredReportThreshold
-    : 5;
-
-
-let wordsCache = null;
-let wordsCacheExpiresAt = 0;
-const WORDS_TTL = 60 * 1000;
-
-function getProibidas() {
-  if (wordsCache && Date.now() < wordsCacheExpiresAt) return wordsCache;
-  wordsCache = database
-    .prepare("SELECT value FROM proibidas")
-    .all()
-    .map((r) => r.value);
-  wordsCacheExpiresAt = Date.now() + WORDS_TTL;
-  return wordsCache;
-}
-
-function invalidateWordsCache() {
-  wordsCacheExpiresAt = 0;
-}
+const { startCleanupScheduler } = require("./dbMaintenance");
 
 const REPORT_REACTION = "🚨";
 
@@ -72,6 +14,97 @@ function reactionListHasReport(reactions = []) {
     (reaction) => reaction.type === "emoji" && reaction.emoji === REPORT_REACTION,
   );
 }
+
+function messageHasLink(msg) {
+  const linkTypes = new Set(["url", "text_link"]);
+  const entities = [
+    ...(msg.entities || []),
+    ...(msg.caption_entities || []),
+  ];
+  return entities.some((entity) => linkTypes.has(entity.type));
+}
+
+function messageIsForwarded(msg) {
+  return Boolean(
+    msg.forward_origin ||
+      msg.forward_from ||
+      msg.forward_from_chat ||
+      msg.forward_sender_name ||
+      msg.forward_date,
+  );
+}
+
+function parseReportThreshold(raw = process.env.REPORT_THRESHOLD) {
+  const configured = Number.parseInt(raw || "5", 10);
+  return Number.isInteger(configured) && configured > 0 ? configured : 5;
+}
+
+function createBotApp(options = {}) {
+  const database = options.database || require("./db");
+  const bot =
+    options.bot ||
+    new TelegramBot(options.token ?? process.env.TELEGRAM_BOT_TOKEN, {
+      polling: {
+        params: {
+          allowed_updates: ["message", "edited_message", "message_reaction"],
+        },
+      },
+    });
+  const now = options.now || (() => Date.now());
+  const cleanupScheduler =
+    options.enableCleanup === false
+      ? null
+      : startCleanupScheduler(database, {
+          now,
+          intervalMs: options.cleanupIntervalMs,
+          postagensRetentionMs: options.postagensRetentionMs,
+          reportsRetentionMs: options.reportsRetentionMs,
+          logsRetentionMs: options.logsRetentionMs,
+          runOnStart: options.runCleanupOnStart ?? true,
+        });
+
+  bot.on("polling_error", (err) => console.error("Polling error:", err.message));
+
+  bot
+    .setMyCommands([
+      {
+        command: "report",
+        description: "Denunciar a mensagem respondida",
+      },
+      {
+        command: "regras",
+        description: "Mostrar as regras do grupo",
+      },
+    ])
+    .catch((err) => console.error("Erro ao cadastrar comando:", err.message));
+
+  let linkAlert = "PROIBIDO LINKS NO GRUPO!";
+  let forwardMessageAlert = "PROIBIDO ENCAMINHA MENSAGEM";
+
+  const adminsCache = new Map();
+  const ADMINS_TTL = options.adminsTtl ?? 5 * 60 * 1000;
+  const REPORT_THRESHOLD =
+    options.reportThreshold !== undefined
+      ? parseReportThreshold(String(options.reportThreshold))
+      : parseReportThreshold(process.env.REPORT_THRESHOLD);
+
+  let wordsCache = null;
+  let wordsCacheExpiresAt = 0;
+  const WORDS_TTL = options.wordsTtl ?? 60 * 1000;
+
+  function getProibidas() {
+    if (wordsCache && now() < wordsCacheExpiresAt) return wordsCache;
+    wordsCache = database
+      .prepare("SELECT value FROM proibidas")
+      .all()
+      .map((r) => r.value);
+    wordsCacheExpiresAt = now() + WORDS_TTL;
+    return wordsCache;
+  }
+
+  function invalidateWordsCache() {
+    wordsCacheExpiresAt = 0;
+  }
 
 function trackReportableMessage(msg) {
   const isOtherBot = msg.from?.is_bot && msg.from.id !== 1087968824;
@@ -600,15 +633,6 @@ async function handleGroupMessage(msg) {
 bot.on("message", handleGroupMessage);
 bot.on("edited_message", handleGroupMessage);
 
-function messageHasLink(msg) {
-  const linkTypes = new Set(["url", "text_link"]);
-  const entities = [
-    ...(msg.entities || []),
-    ...(msg.caption_entities || []),
-  ];
-  return entities.some((entity) => linkTypes.has(entity.type));
-}
-
 function DeleteGroupMessage(msg, alertText) {
   bot
     .sendMessage(msg.chat.id, alertText)
@@ -622,12 +646,12 @@ function DeleteGroupMessage(msg, alertText) {
 async function GetGroupAdmins(msg) {
   const chatId = msg.chat.id;
   const cached = adminsCache.get(chatId);
-  if (cached && Date.now() < cached.expiresAt) return cached.ids;
+  if (cached && now() < cached.expiresAt) return cached.ids;
 
   try {
     const admins = await bot.getChatAdministrators(chatId);
     const ids = admins.map((adm) => adm.user.id);
-    adminsCache.set(chatId, { ids, expiresAt: Date.now() + ADMINS_TTL });
+    adminsCache.set(chatId, { ids, expiresAt: now() + ADMINS_TTL });
     return ids;
   } catch (error) {
     console.error("Erro ao obter admins:", error.message);
@@ -638,7 +662,7 @@ async function GetGroupAdmins(msg) {
 function restrictChatMember(msg, duration = 86400, reason = "Motivo não informado") {
   if (!msg.from?.id) return;
 
-  const seconds = Math.floor(Date.now() / 1000);
+  const seconds = Math.floor(now() / 1000);
 
   bot
     .restrictChatMember(msg.chat.id, msg.from.id, {
@@ -652,17 +676,41 @@ function restrictChatMember(msg, duration = 86400, reason = "Motivo não informa
         .prepare(
           "INSERT INTO restricoes (timestamp, user_id, username, reason, chat_id) VALUES (?, ?, ?, ?, ?)",
         )
-        .run(Date.now(), msg.from.id, username, reason, msg.chat.id);
+        .run(now(), msg.from.id, username, reason, msg.chat.id);
     })
     .catch((err) => console.error("Erro ao restringir membro:", err.message));
 }
 
-function messageIsForwarded(msg) {
-  return Boolean(
-    msg.forward_origin ||
-      msg.forward_from ||
-      msg.forward_from_chat ||
-      msg.forward_sender_name ||
-      msg.forward_date,
-  );
+  return {
+    bot,
+    database,
+    getProibidas,
+    invalidateWordsCache,
+    trackReportableMessage,
+    trackKnownMember,
+    countMessageReports,
+    clearMessageReports,
+    restrictReportedUser,
+    isGroupAdmin,
+    isExemptFromModeration,
+    GetGroupAdmins,
+    handleGroupMessage,
+    DeleteGroupMessage,
+    restrictChatMember,
+    cleanupScheduler,
+    stopCleanup: () => cleanupScheduler?.stop(),
+  };
 }
+
+if (require.main === module || Boolean(process.env.pm_id)) {
+  createBotApp();
+}
+
+module.exports = {
+  REPORT_REACTION,
+  reactionListHasReport,
+  messageHasLink,
+  messageIsForwarded,
+  parseReportThreshold,
+  createBotApp,
+};

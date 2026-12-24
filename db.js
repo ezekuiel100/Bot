@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { ensurePostagensSchema } = require("./stealthModeration");
+const { ensureDatabaseIndexes } = require("./dbMaintenance");
 
 const dbPath =
   process.env.DB_PATH?.trim() || path.join(__dirname, "data", "database.db");
@@ -88,5 +89,6 @@ db.exec(`
 `);
 
 ensurePostagensSchema(db);
+ensureDatabaseIndexes(db);
 
 module.exports = db;
