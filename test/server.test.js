@@ -116,6 +116,53 @@ test("autenticação Basic protege rotas e libera preflight OPTIONS", async () =
   }
 });
 
+test("rate limit bloqueia força bruta no Basic Auth com 429 e libera OPTIONS", async () => {
+  const ctx = createTestApp({
+    rateLimit: { max: 3, timeWindow: "1 minute" },
+  });
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      const attempt = await ctx.app.inject({
+        method: "GET",
+        url: "/palavras",
+        headers: { authorization: basicAuth("admin", `errada-${i}`) },
+      });
+      assert.equal(attempt.statusCode, 401);
+    }
+
+    const blockedWrong = await ctx.app.inject({
+      method: "GET",
+      url: "/palavras",
+      headers: { authorization: basicAuth("admin", "errada-3") },
+    });
+    assert.equal(blockedWrong.statusCode, 429);
+    assert.equal(blockedWrong.json().success, false);
+    assert.match(blockedWrong.json().error, /Muitas requisições/);
+    assert.ok(blockedWrong.headers["retry-after"]);
+
+    // Mesmo com credenciais válidas, o IP bloqueado continua em 429 até a janela expirar.
+    const blockedValid = await ctx.app.inject({
+      method: "GET",
+      url: "/palavras",
+      headers: ctx.authHeaders,
+    });
+    assert.equal(blockedValid.statusCode, 429);
+
+    // Preflight OPTIONS continua liberado mesmo após atingir o limite.
+    const preflight = await ctx.app.inject({
+      method: "OPTIONS",
+      url: "/palavras",
+      headers: {
+        origin: "http://localhost:3333",
+        "access-control-request-method": "GET",
+      },
+    });
+    assert.equal(preflight.statusCode, 204);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test("CRUD de /palavras e /palavras/count normaliza, valida e evita duplicatas", async () => {
   const ctx = createTestApp();
   try {

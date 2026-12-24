@@ -2,6 +2,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const Fastify = require("fastify");
 const cors = require("@fastify/cors");
+const rateLimit = require("@fastify/rate-limit");
 const {
   normalizeFancyText,
   compactForWordMatch,
@@ -33,6 +34,11 @@ function parseCorsOrigin(rawCorsOrigin = process.env.CORS_ORIGIN) {
     : trimmed;
 }
 
+function parsePositiveInt(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 function buildServer(options = {}) {
   // ====================== AUTENTICAÇÃO ======================
   const adminUsername =
@@ -57,37 +63,6 @@ function buildServer(options = {}) {
 
   const fastify = Fastify({ logger: options.logger ?? true });
 
-  fastify.addHook("onRequest", async (request, reply) => {
-    // Preflight CORS não carrega credenciais e não executa ações administrativas.
-    if (request.method === "OPTIONS") return;
-
-    const authorization = request.headers.authorization;
-    if (!authorization?.startsWith("Basic ")) {
-      return reply
-        .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
-        .code(401)
-        .send({ success: false, error: "Autenticação obrigatória" });
-    }
-
-    let credentials;
-    try {
-      credentials = Buffer.from(authorization.slice(6), "base64").toString("utf8");
-    } catch {
-      credentials = "";
-    }
-
-    const separatorIndex = credentials.indexOf(":");
-    const username = separatorIndex >= 0 ? credentials.slice(0, separatorIndex) : "";
-    const password = separatorIndex >= 0 ? credentials.slice(separatorIndex + 1) : "";
-
-    if (!safeEqual(username, adminUsername) || !safeEqual(password, adminPassword)) {
-      return reply
-        .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
-        .code(401)
-        .send({ success: false, error: "Credenciais inválidas" });
-    }
-  });
-
   // ====================== CORS ======================
   const corsOrigin =
     options.corsOrigin !== undefined
@@ -96,6 +71,64 @@ function buildServer(options = {}) {
 
   fastify.register(cors, {
     origin: corsOrigin,
+  });
+
+  // ====================== RATE LIMIT ======================
+  const rateLimitMax = parsePositiveInt(
+    options.rateLimit?.max ?? process.env.RATE_LIMIT_MAX,
+    30,
+  );
+  const rateLimitTimeWindow =
+    options.rateLimit?.timeWindow ??
+    process.env.RATE_LIMIT_TIME_WINDOW ??
+    "1 minute";
+
+  fastify.register(rateLimit, {
+    global: false,
+    max: rateLimitMax,
+    timeWindow: rateLimitTimeWindow,
+    allowList: (request) => request.method === "OPTIONS",
+    errorResponseBuilder: (_request, context) => ({
+      statusCode: context.statusCode,
+      success: false,
+      error: `Muitas requisições. Tente novamente em ${context.after}.`,
+    }),
+  });
+
+  // Registrado em fastify.after() para aplicar o rate limit antes do Basic Auth no ciclo onRequest.
+  fastify.after(() => {
+    fastify.addHook("onRequest", fastify.rateLimit());
+
+    fastify.addHook("onRequest", async (request, reply) => {
+      // Preflight CORS não carrega credenciais e não executa ações administrativas.
+      if (request.method === "OPTIONS") return;
+
+      const authorization = request.headers.authorization;
+      if (!authorization?.startsWith("Basic ")) {
+        return reply
+          .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
+          .code(401)
+          .send({ success: false, error: "Autenticação obrigatória" });
+      }
+
+      let credentials;
+      try {
+        credentials = Buffer.from(authorization.slice(6), "base64").toString("utf8");
+      } catch {
+        credentials = "";
+      }
+
+      const separatorIndex = credentials.indexOf(":");
+      const username = separatorIndex >= 0 ? credentials.slice(0, separatorIndex) : "";
+      const password = separatorIndex >= 0 ? credentials.slice(separatorIndex + 1) : "";
+
+      if (!safeEqual(username, adminUsername) || !safeEqual(password, adminPassword)) {
+        return reply
+          .header("WWW-Authenticate", 'Basic realm="Painel administrativo", charset="UTF-8"')
+          .code(401)
+          .send({ success: false, error: "Credenciais inválidas" });
+      }
+    });
   });
 
   // Servir arquivos estáticos apenas da pasta public/ (css, imagens, html)
