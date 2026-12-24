@@ -65,6 +65,39 @@ function buildServer(options = {}) {
       ? options.telegramBotToken
       : process.env.TELEGRAM_BOT_TOKEN;
 
+  function resolveKnownUsername(chatId, userId) {
+    if (!Number.isSafeInteger(chatId) || !Number.isSafeInteger(userId)) {
+      return null;
+    }
+
+    const member = db
+      .prepare(
+        "SELECT username, first_name FROM membros_conhecidos WHERE chat_id = ? AND user_id = ?",
+      )
+      .get(chatId, userId);
+    if (member?.username) return member.username;
+    if (member?.first_name) return member.first_name;
+
+    const restriction = db
+      .prepare(
+        "SELECT username FROM restricoes WHERE chat_id = ? AND user_id = ? AND username IS NOT NULL ORDER BY timestamp DESC LIMIT 1",
+      )
+      .get(chatId, userId);
+    if (restriction?.username) return restriction.username;
+
+    return null;
+  }
+
+  function logAdminAction({ action, chatId, userId, messageText }) {
+    const safeChatId = Number.isSafeInteger(Number(chatId)) ? Number(chatId) : null;
+    const safeUserId = Number.isSafeInteger(Number(userId)) ? Number(userId) : null;
+    const username = resolveKnownUsername(safeChatId, safeUserId);
+
+    db.prepare(
+      "INSERT INTO logs (timestamp, action, user_id, username, message_text, chat_id) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(Date.now(), action, safeUserId, username, messageText, safeChatId);
+  }
+
   const fastify = Fastify({ logger: options.logger ?? true });
 
   // ====================== CORS ======================
@@ -436,6 +469,12 @@ fastify.post("/ban", async (request, reply) => {
       reply.code(400);
       return { success: false, error: data.description };
     }
+    logAdminAction({
+      action: "ban_painel",
+      chatId: chat_id,
+      userId: user_id,
+      messageText: "Banido pelo painel",
+    });
     return { success: true, message: "Usuário banido com sucesso" };
   } catch (err) {
     reply.code(500);
@@ -484,6 +523,12 @@ fastify.post("/unrestrict", async (request, reply) => {
       reply.code(400);
       return { success: false, error: data.description };
     }
+    logAdminAction({
+      action: "unrestrict_painel",
+      chatId: chat_id,
+      userId: user_id,
+      messageText: "Restrição removida pelo painel",
+    });
     return { success: true, message: "Restrição removida com sucesso" };
   } catch (err) {
     reply.code(500);

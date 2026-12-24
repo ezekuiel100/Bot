@@ -529,6 +529,12 @@ test("POST /ban e POST /unrestrict validam entradas, chamam Telegram API e trata
   });
 
   try {
+    ctx.db
+      .prepare(
+        "INSERT INTO membros_conhecidos (chat_id, chat_title, user_id, username, first_name, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(-1001, "Grupo Teste", 42, "fulano", "Fulano", 1700000000000);
+
     const emptyBanBody = await ctx.app.inject({
       method: "POST",
       url: "/ban",
@@ -572,6 +578,27 @@ test("POST /ban e POST /unrestrict validam entradas, chamam Telegram API e trata
     assert.equal(calls[1].body.permissions.can_send_messages, true);
     assert.equal(calls[1].body.permissions.can_add_web_page_previews, true);
 
+    const auditLogs = ctx.db
+      .prepare("SELECT action, user_id, username, message_text, chat_id FROM logs ORDER BY id ASC")
+      .all()
+      .map((row) => ({ ...row }));
+    assert.deepEqual(auditLogs, [
+      {
+        action: "ban_painel",
+        user_id: 42,
+        username: "fulano",
+        message_text: "Banido pelo painel",
+        chat_id: -1001,
+      },
+      {
+        action: "unrestrict_painel",
+        user_id: 42,
+        username: "fulano",
+        message_text: "Restrição removida pelo painel",
+        chat_id: -1001,
+      },
+    ]);
+
     nextResponse = { ok: false, description: "Bad Request: user not found" };
     const telegramErr = await ctx.app.inject({
       method: "POST",
@@ -581,6 +608,12 @@ test("POST /ban e POST /unrestrict validam entradas, chamam Telegram API e trata
     });
     assert.equal(telegramErr.statusCode, 400);
     assert.equal(telegramErr.json().error, "Bad Request: user not found");
+
+    // Ações recusadas pelo Telegram não devem entrar no histórico de auditoria.
+    assert.equal(
+      ctx.db.prepare("SELECT COUNT(*) as total FROM logs").get().total,
+      2,
+    );
 
     shouldThrow = true;
     const networkErr = await ctx.app.inject({
