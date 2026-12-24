@@ -30,10 +30,14 @@
       </div>
 
       <!-- Tabs -->
-      <div class="flex gap-2 mb-6">
+      <div class="flex flex-wrap gap-2 mb-6">
         <button id="tab-btn-palavras" onclick="switchTab('palavras')"
           class="px-6 py-3 rounded-2xl font-semibold transition-all bg-red-600 text-white">
           <i class="fas fa-ban mr-2"></i>Palavras Proibidas
+        </button>
+        <button id="tab-btn-mensagens" onclick="switchTab('mensagens')"
+          class="px-6 py-3 rounded-2xl font-semibold transition-all bg-slate-700 hover:bg-slate-600 text-slate-300">
+          <i class="fas fa-comments mr-2"></i>Mensagens
         </button>
         <button id="tab-btn-logs" onclick="switchTab('logs')"
           class="px-6 py-3 rounded-2xl font-semibold transition-all bg-slate-700 hover:bg-slate-600 text-slate-300">
@@ -102,6 +106,58 @@
               </tr>
             </thead>
             <tbody id="wordList" class="divide-y divide-slate-700"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ========== TAB MENSAGENS ========== -->
+      <div id="section-mensagens" class="hidden">
+        <div class="grid grid-cols-3 gap-4 mb-6">
+          <div class="bg-slate-800 rounded-2xl p-5">
+            <div class="text-slate-400 text-sm">Mensagens recentes</div>
+            <div id="messageCount" class="text-4xl font-bold mt-2">0</div>
+          </div>
+          <div class="bg-slate-800 rounded-2xl p-5 col-span-2 flex flex-col justify-between gap-3">
+            <div class="text-slate-400 text-sm">
+              Apague mensagens e restrinja membros diretamente pelo painel — no grupo, a ação aparece 100% como feita pelo bot.
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs text-slate-500">Atualiza automaticamente a cada 15s</span>
+              <button onclick="loadMessages()"
+                class="bg-slate-700 hover:bg-slate-600 px-5 py-2 rounded-2xl flex items-center gap-2 transition text-sm">
+                <i class="fas fa-sync"></i> Atualizar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="flex flex-wrap gap-3 mb-4">
+          <select id="messagesGroupFilter" onchange="loadMessages()"
+            class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500 min-w-[220px]">
+            <option value="">Todos os grupos</option>
+          </select>
+          <div class="relative flex-1 min-w-[220px]">
+            <input id="messagesSearch" type="text" placeholder="Buscar por usuário ou texto..."
+              class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-5 py-3 pl-12 text-sm focus:outline-none focus:border-amber-500"
+              oninput="scheduleMessagesSearch()" />
+            <i class="fas fa-search absolute left-4 top-3.5 text-slate-500"></i>
+          </div>
+        </div>
+
+        <!-- Messages Table -->
+        <div class="bg-slate-800 rounded-3xl overflow-x-auto">
+          <table class="w-full min-w-[820px]">
+            <thead>
+              <tr class="border-b border-slate-700">
+                <th class="text-left py-5 px-6 font-medium text-slate-400 w-32 shrink-0">HORA</th>
+                <th class="text-left py-5 px-4 font-medium text-slate-400 w-40 shrink-0">GRUPO</th>
+                <th class="text-left py-5 px-4 font-medium text-slate-400 w-36 shrink-0">USUÁRIO</th>
+                <th class="text-left py-5 px-4 font-medium text-slate-400">MENSAGEM</th>
+                <th class="sticky right-0 z-10 bg-slate-800 text-right py-5 px-4 font-medium text-slate-400 w-44 shrink-0">AÇÃO</th>
+              </tr>
+            </thead>
+            <tbody id="messageList" class="divide-y divide-slate-700"></tbody>
           </table>
         </div>
       </div>
@@ -203,6 +259,79 @@
       </div>
     </div>
 
+    <!-- Modal Restringir como Bot -->
+    <div id="stealthModal"
+      class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-800 border border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-xl font-bold flex items-center gap-2 text-amber-400">
+            <i class="fas fa-robot"></i>
+            Restringir como Bot
+          </h3>
+          <button onclick="closeStealthModal()" class="text-slate-400 hover:text-white text-xl px-2">
+            &times;
+          </button>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 mb-5 text-sm">
+          <div class="flex flex-wrap justify-between gap-2 text-slate-400 mb-2">
+            <span>Usuário: <strong id="stealthUser" class="text-white"></strong></span>
+            <span id="stealthGroup" class="text-xs font-mono text-slate-500"></span>
+          </div>
+          <p id="stealthPreview" class="text-slate-300 break-words"></p>
+        </div>
+
+        <div class="space-y-4">
+          <div>
+            <label for="stealthDuration" class="block text-sm text-slate-300 mb-1.5">Duração da restrição</label>
+            <select id="stealthDuration"
+              class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500">
+              <option value="3600">1 hora (igual limite de denúncias)</option>
+              <option value="86400" selected>24 horas (igual palavra proibida)</option>
+              <option value="500000">~6 dias / 500.000s (igual envio de link)</option>
+              <option value="604800">7 dias</option>
+              <option value="0">Só apagar a mensagem (sem restringir)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="stealthAlertPreset" class="block text-sm text-slate-300 mb-1.5">Aviso enviado pelo bot no grupo</label>
+            <select id="stealthAlertPreset" onchange="handleStealthPresetChange()"
+              class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500">
+              <option value="MENSAGEM APAGADA!" selected>MENSAGEM APAGADA! (padrão palavra proibida)</option>
+              <option value="PROIBIDO LINKS NO GRUPO!">PROIBIDO LINKS NO GRUPO!</option>
+              <option value="PROIBIDO ENCAMINHA MENSAGEM">PROIBIDO ENCAMINHA MENSAGEM</option>
+              <option value="__silent__">Silencioso (não enviar mensagem no grupo)</option>
+              <option value="__custom__">Texto personalizado...</option>
+            </select>
+            <input id="stealthAlertCustom" type="text" maxlength="4000"
+              placeholder="Digite o aviso que o bot vai enviar no grupo..."
+              class="hidden mt-2 w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500" />
+          </div>
+
+          <div>
+            <label for="stealthReason" class="block text-sm text-slate-300 mb-1.5">
+              Motivo interno <span class="text-slate-500">(salvo só no painel, não vai ao grupo)</span>
+            </label>
+            <input id="stealthReason" type="text" maxlength="200"
+              placeholder="Ex.: Quebra de regras (aplicado como bot)"
+              class="w-full bg-slate-900 border border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500" />
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-3 mt-6">
+          <button onclick="closeStealthModal()"
+            class="bg-slate-700 hover:bg-slate-600 px-5 py-2.5 rounded-2xl text-sm font-medium transition">
+            Cancelar
+          </button>
+          <button id="stealthConfirmBtn" onclick="confirmStealthRestrict()"
+            class="bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-2xl text-sm font-semibold transition flex items-center gap-2">
+            <i class="fas fa-robot"></i> Executar como Bot
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast -->
     <div id="toast"
       class="hidden fixed bottom-6 right-6 bg-slate-900 px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3">
@@ -214,6 +343,9 @@
       const API_URL = window.location.origin || "http://localhost:3333";
       let allWords = [];
       let logsInterval = null;
+      let messagesInterval = null;
+      let messagesSearchTimer = null;
+      let selectedStealthMessage = null;
 
       // ============ TOAST ============
       function showToast(message, type = "success") {
@@ -228,7 +360,7 @@
 
       // ============ TABS ============
       function switchTab(tab) {
-        ["palavras", "logs", "restricoes", "regras"].forEach((s) => {
+        ["palavras", "mensagens", "logs", "restricoes", "regras"].forEach((s) => {
           document.getElementById(`section-${s}`).classList.toggle("hidden", s !== tab);
           const btn = document.getElementById(`tab-btn-${s}`);
           btn.className = s === tab
@@ -237,6 +369,11 @@
         });
 
         clearInterval(logsInterval);
+        clearInterval(messagesInterval);
+        if (tab === "mensagens") {
+          loadMessages();
+          messagesInterval = setInterval(loadMessages, 15000);
+        }
         if (tab === "logs") {
           loadLogs();
           logsInterval = setInterval(loadLogs, 30000);
@@ -325,6 +462,204 @@
       function filterTable() {
         const search = document.getElementById("searchInput").value.toLowerCase().trim();
         renderTable(search ? allWords.filter((w) => w.value.toLowerCase().includes(search)) : allWords);
+      }
+
+      // ============ MENSAGENS (COMO BOT) ============
+      function scheduleMessagesSearch() {
+        clearTimeout(messagesSearchTimer);
+        messagesSearchTimer = setTimeout(loadMessages, 250);
+      }
+
+      async function loadMessages() {
+        try {
+          const groupSelect = document.getElementById("messagesGroupFilter");
+          const searchInput = document.getElementById("messagesSearch");
+          const params = new URLSearchParams();
+          if (groupSelect.value) params.set("chat_id", groupSelect.value);
+          if (searchInput.value.trim()) params.set("q", searchInput.value.trim());
+
+          const query = params.toString() ? `?${params.toString()}` : "";
+          const res = await fetch(`${API_URL}/mensagens${query}`);
+          const data = await res.json();
+          if (!data.success) throw new Error(data.error);
+
+          updateMessageGroupsFilter(data.groups || []);
+          renderMessages(data.data || []);
+          document.getElementById("messageCount").textContent = data.total ?? 0;
+        } catch {
+          showToast("Erro ao carregar mensagens.", "error");
+        }
+      }
+
+      function updateMessageGroupsFilter(groups) {
+        const select = document.getElementById("messagesGroupFilter");
+        const previous = select.value;
+        select.innerHTML = "";
+
+        const allOpt = document.createElement("option");
+        allOpt.value = "";
+        allOpt.textContent = "Todos os grupos";
+        select.appendChild(allOpt);
+
+        groups.forEach((group) => {
+          const opt = document.createElement("option");
+          opt.value = group.chat_id;
+          opt.textContent = `${group.chat_title || "Grupo sem nome"} (${group.chat_id})`;
+          select.appendChild(opt);
+        });
+
+        if (groups.some((g) => String(g.chat_id) === previous)) {
+          select.value = previous;
+        }
+      }
+
+      function renderMessages(messages) {
+        const tbody = document.getElementById("messageList");
+        tbody.innerHTML = "";
+        if (messages.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="text-center py-16 text-slate-500">Nenhuma mensagem recente encontrada</td></tr>`;
+          return;
+        }
+
+        messages.forEach((item) => {
+          const row = document.createElement("tr");
+
+          const tdTime = document.createElement("td");
+          tdTime.className = "px-6 py-4 text-sm text-slate-400 font-mono whitespace-nowrap";
+          tdTime.textContent = item.timestamp
+            ? new Date(item.timestamp).toLocaleString("pt-BR", {
+                day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+              })
+            : `#${item.message_id}`;
+
+          const tdGroup = document.createElement("td");
+          tdGroup.className = "px-4 py-4 text-sm text-slate-400";
+          tdGroup.textContent = item.chat_title || String(item.chat_id);
+
+          const tdUser = document.createElement("td");
+          tdUser.className = "px-4 py-4 text-sm text-slate-200 font-medium";
+          tdUser.textContent = item.username || (item.user_id ? `#${item.user_id}` : "Grupo");
+
+          const tdText = document.createElement("td");
+          tdText.className = "px-4 py-4 text-sm text-slate-300 break-words min-w-0";
+          tdText.textContent = item.message_text || "[mídia]";
+
+          const tdAction = document.createElement("td");
+          tdAction.className = "sticky right-0 z-10 bg-slate-800 px-4 py-4 text-right w-44";
+
+          const isAnonymousGroupPost =
+            item.sender_chat_id !== null && item.sender_chat_id === item.chat_id;
+          if (isAnonymousGroupPost) {
+            const badge = document.createElement("span");
+            badge.className = "text-xs text-slate-500 px-2 py-1";
+            badge.textContent = "Post do grupo";
+            tdAction.appendChild(badge);
+          } else {
+            const btn = document.createElement("button");
+            btn.className =
+              "bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 hover:text-amber-300 px-3.5 py-1.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap";
+            btn.innerHTML = '<i class="fas fa-robot mr-1.5"></i>Restringir';
+            btn.addEventListener("click", () => openStealthModal(item));
+            tdAction.appendChild(btn);
+          }
+
+          row.append(tdTime, tdGroup, tdUser, tdText, tdAction);
+          tbody.appendChild(row);
+        });
+      }
+
+      function openStealthModal(item) {
+        selectedStealthMessage = item;
+        document.getElementById("stealthUser").textContent =
+          item.username || (item.user_id ? `#${item.user_id}` : "desconhecido");
+        document.getElementById("stealthGroup").textContent =
+          item.chat_title ? `${item.chat_title} (${item.chat_id})` : String(item.chat_id);
+        document.getElementById("stealthPreview").textContent = item.message_text || "[mídia]";
+
+        const durationSelect = document.getElementById("stealthDuration");
+        durationSelect.value = item.user_id ? "86400" : "0";
+        durationSelect.disabled = !item.user_id;
+
+        document.getElementById("stealthAlertPreset").value = "MENSAGEM APAGADA!";
+        const customInput = document.getElementById("stealthAlertCustom");
+        customInput.value = "";
+        customInput.classList.add("hidden");
+        document.getElementById("stealthReason").value = "";
+
+        const confirmBtn = document.getElementById("stealthConfirmBtn");
+        confirmBtn.disabled = false;
+        confirmBtn.innerHTML = '<i class="fas fa-robot"></i> Executar como Bot';
+
+        document.getElementById("stealthModal").classList.remove("hidden");
+      }
+
+      function closeStealthModal() {
+        document.getElementById("stealthModal").classList.add("hidden");
+        selectedStealthMessage = null;
+      }
+
+      function handleStealthPresetChange() {
+        const preset = document.getElementById("stealthAlertPreset").value;
+        const customInput = document.getElementById("stealthAlertCustom");
+        customInput.classList.toggle("hidden", preset !== "__custom__");
+        if (preset === "__custom__") customInput.focus();
+      }
+
+      async function confirmStealthRestrict() {
+        if (!selectedStealthMessage) return;
+
+        const preset = document.getElementById("stealthAlertPreset").value;
+        let alertText = preset;
+        if (preset === "__silent__") {
+          alertText = "";
+        } else if (preset === "__custom__") {
+          alertText = document.getElementById("stealthAlertCustom").value.trim();
+          if (!alertText) {
+            showToast("Digite o texto do aviso ou escolha Silencioso.", "error");
+            return;
+          }
+        }
+
+        const durationSeconds = Number(document.getElementById("stealthDuration").value);
+        const reason = document.getElementById("stealthReason").value.trim();
+        const confirmBtn = document.getElementById("stealthConfirmBtn");
+
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Executando...';
+
+        try {
+          const res = await fetch(`${API_URL}/mensagens/restringir`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: selectedStealthMessage.chat_id,
+              message_id: selectedStealthMessage.message_id,
+              user_id: selectedStealthMessage.user_id,
+              duration_seconds: durationSeconds,
+              alert_text: alertText,
+              reason: reason || undefined,
+            }),
+          });
+          const data = await res.json();
+          if (!data.success) {
+            showToast(data.error || "Erro ao restringir mensagem", "error");
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = '<i class="fas fa-robot"></i> Executar como Bot';
+            return;
+          }
+
+          const msg =
+            data.warnings && data.warnings.length > 0
+              ? `${data.message} (${data.warnings.join("; ")})`
+              : data.message;
+          showToast(msg);
+          closeStealthModal();
+          loadMessages();
+        } catch {
+          showToast("Erro de conexão com a API", "error");
+          confirmBtn.disabled = false;
+          confirmBtn.innerHTML = '<i class="fas fa-robot"></i> Executar como Bot';
+        }
       }
 
       // ============ LOGS ============

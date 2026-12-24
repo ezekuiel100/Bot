@@ -8,6 +8,11 @@ const {
   compactForWordMatch,
   isUsableBannedCompact,
 } = require("./normalizeFancyText");
+const {
+  ensurePostagensSchema,
+  validateStealthRestrictPayload,
+  executeStealthModeration,
+} = require("./stealthModeration");
 
 // ====================== BANCO ======================
 const db = new DatabaseSync("/app/data/database.db");
@@ -63,6 +68,30 @@ db.exec(`
     updated_at INTEGER NOT NULL
   ) STRICT;
 `);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reports (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    reporter_id INTEGER NOT NULL,
+    target_user_id INTEGER,
+    timestamp INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id, reporter_id)
+  ) STRICT;
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reaction_reports (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    reporter_id INTEGER NOT NULL,
+    target_user_id INTEGER,
+    timestamp INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id, reporter_id)
+  ) STRICT;
+`);
+
+ensurePostagensSchema(db);
 
 // ====================== AUTENTICAÇÃO ======================
 const adminUsername = process.env.ADMIN_USERNAME || "admin";
@@ -261,6 +290,112 @@ fastify.delete("/regras/:chatId", async (request, reply) => {
   }
 
   return { success: true, message: "Regras removidas" };
+});
+
+// ====================== MENSAGENS (MODERAÇÃO COMO BOT) ======================
+
+// Listar mensagens recentes registradas pelo bot
+fastify.get("/mensagens", async (request, reply) => {
+  const { chat_id, q, limit } = request.query || {};
+  const parsedLimit = Number.parseInt(limit ?? "100", 10);
+  const safeLimit =
+    Number.isInteger(parsedLimit) && parsedLimit > 0
+      ? Math.min(parsedLimit, 200)
+      : 100;
+
+  const conditions = [];
+  const params = [];
+
+  if (chat_id !== undefined && chat_id !== "") {
+    const parsedChatId = Number(chat_id);
+    if (!Number.isSafeInteger(parsedChatId)) {
+      reply.code(400);
+      return { success: false, error: "chat_id inválido" };
+    }
+    conditions.push("p.chat_id = ?");
+    params.push(parsedChatId);
+  }
+
+  if (q && String(q).trim()) {
+    const term = `%${String(q).trim()}%`;
+    conditions.push(
+      "(COALESCE(p.username, '') LIKE ? OR COALESCE(p.message_text, '') LIKE ?)",
+    );
+    params.push(term, term);
+  }
+
+  const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const data = db
+    .prepare(
+      `SELECT p.chat_id,
+              (SELECT chat_title FROM membros_conhecidos m
+                WHERE m.chat_id = p.chat_id AND m.chat_title IS NOT NULL LIMIT 1) AS chat_title,
+              p.message_id,
+              p.user_id,
+              p.sender_chat_id,
+              p.username,
+              p.message_text,
+              p.timestamp
+       FROM postagens_conhecidas p
+       ${whereClause}
+       ORDER BY COALESCE(p.timestamp, 0) DESC, p.message_id DESC
+       LIMIT ?`,
+    )
+    .all(...params, safeLimit);
+
+  const groups = db
+    .prepare(
+      `SELECT g.chat_id,
+              (SELECT chat_title FROM membros_conhecidos m
+                WHERE m.chat_id = g.chat_id AND m.chat_title IS NOT NULL LIMIT 1) AS chat_title
+       FROM (SELECT DISTINCT chat_id FROM postagens_conhecidas
+             UNION SELECT DISTINCT chat_id FROM membros_conhecidos) g
+       ORDER BY chat_title COLLATE NOCASE`,
+    )
+    .all();
+
+  return { success: true, total: data.length, data, groups };
+});
+
+// Apagar mensagem e restringir autor disfarçado como ação automática do bot
+fastify.post("/mensagens/restringir", async (request, reply) => {
+  const validation = validateStealthRestrictPayload(request.body);
+  if (!validation.ok) {
+    reply.code(400);
+    return { success: false, error: validation.error };
+  }
+
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
+    reply.code(500);
+    return { success: false, error: "Token do bot não configurado no servidor" };
+  }
+
+  try {
+    const result = await executeStealthModeration({
+      db,
+      token,
+      input: validation.value,
+    });
+
+    if (!result.ok) {
+      reply.code(result.statusCode || 400);
+      return { success: false, error: result.error };
+    }
+
+    return {
+      success: true,
+      message: result.message,
+      deleted: result.deleted,
+      restricted: result.restricted,
+      alertSent: result.alertSent,
+      warnings: result.warnings,
+    };
+  } catch (err) {
+    reply.code(500);
+    return { success: false, error: err.message };
+  }
 });
 
 // ====================== LOGS ======================

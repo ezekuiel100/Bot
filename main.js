@@ -6,6 +6,7 @@ const {
   matchesBannedWord,
   isUsableBannedCompact,
 } = require("./normalizeFancyText");
+const { ensurePostagensSchema } = require("./stealthModeration");
 
 const database = new DatabaseSync("/app/data/database.db");
 
@@ -116,16 +117,7 @@ database.exec(`CREATE TABLE IF NOT EXISTS reaction_reports (
 ) STRICT
 `);
 
-database.exec(`CREATE TABLE IF NOT EXISTS postagens_conhecidas (
-  chat_id INTEGER NOT NULL,
-  message_id INTEGER NOT NULL,
-  user_id INTEGER,
-  sender_chat_id INTEGER,
-  username TEXT,
-  message_text TEXT,
-  PRIMARY KEY (chat_id, message_id)
-) STRICT
-`);
+ensurePostagensSchema(database);
 
 database.exec(`CREATE TABLE IF NOT EXISTS membros_conhecidos (
   chat_id INTEGER NOT NULL,
@@ -157,7 +149,8 @@ function trackReportableMessage(msg) {
   if (
     (msg.chat.type !== "group" && msg.chat.type !== "supergroup") ||
     msg.new_chat_members ||
-    msg.left_chat_member
+    msg.left_chat_member ||
+    msg.from?.is_bot
   ) {
     return;
   }
@@ -166,11 +159,12 @@ function trackReportableMessage(msg) {
     const username =
       msg.from?.username || msg.from?.first_name || "desconhecido";
     const text = (msg.text || msg.caption || "[mídia]").slice(0, 200);
+    const timestamp = msg.date ? msg.date * 1000 : Date.now();
     database
       .prepare(
         `INSERT OR REPLACE INTO postagens_conhecidas
-          (chat_id, message_id, user_id, sender_chat_id, username, message_text)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+          (chat_id, message_id, user_id, sender_chat_id, username, message_text, timestamp)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         msg.chat.id,
@@ -179,6 +173,7 @@ function trackReportableMessage(msg) {
         msg.sender_chat?.id ?? null,
         username,
         text,
+        timestamp,
       );
   } catch (err) {
     console.error("Erro ao registrar postagem:", err.message);
@@ -552,6 +547,13 @@ bot.onText(/\/report(?:@\w+)?(?:\s|$)/i, async (msg) => {
   } finally {
     bot
       .deleteMessage(chatId, msg.message_id)
+      .then(() => {
+        database
+          .prepare(
+            "DELETE FROM postagens_conhecidas WHERE chat_id = ? AND message_id = ?",
+          )
+          .run(chatId, msg.message_id);
+      })
       .catch((err) => console.error("Erro ao apagar comando report:", err.message));
   }
 });
@@ -627,6 +629,7 @@ function DeleteGroupMessage(msg, alertText) {
         .catch((err) => console.error("Erro ao enviar alerta:", err.message));
       bot
         .deleteMessage(msg.chat.id, msg.message_id)
+        .then(() => clearMessageReports(msg.chat.id, msg.message_id))
         .catch((err) => console.error("Erro ao apagar mensagem:", err.message));
     })
     .catch((err) => console.error("Erro ao obter admins:", err.message));
