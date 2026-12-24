@@ -74,7 +74,90 @@ function mapFancyChar(char) {
     0x1d455: "h",
   };
 
-  return specials[cp] || char;
+  return specials[cp] || HOMOGLYPHS[char] || char;
+}
+
+const HOMOGLYPHS = {
+  // Cirílico
+  "\u0410": "A",
+  "\u0430": "a",
+  "\u0412": "B",
+  "\u0432": "b",
+  "\u0421": "C",
+  "\u0441": "c",
+  "\u0415": "E",
+  "\u0435": "e",
+  "\u041d": "H",
+  "\u043d": "h",
+  "\u0406": "I",
+  "\u0456": "i",
+  "\u0408": "J",
+  "\u0458": "j",
+  "\u041a": "K",
+  "\u043a": "k",
+  "\u041c": "M",
+  "\u043c": "m",
+  "\u041e": "O",
+  "\u043e": "o",
+  "\u0420": "P",
+  "\u0440": "p",
+  "\u0405": "S",
+  "\u0455": "s",
+  "\u0422": "T",
+  "\u0442": "t",
+  "\u0423": "Y",
+  "\u0443": "y",
+  "\u0425": "X",
+  "\u0445": "x",
+  // Grego
+  "\u0391": "A",
+  "\u03b1": "a",
+  "\u0392": "B",
+  "\u03b2": "b",
+  "\u0395": "E",
+  "\u03b5": "e",
+  "\u0396": "Z",
+  "\u03b6": "z",
+  "\u0397": "H",
+  "\u03b7": "h",
+  "\u0399": "I",
+  "\u03b9": "i",
+  "\u039a": "K",
+  "\u03ba": "k",
+  "\u039c": "M",
+  "\u03bc": "m",
+  "\u039d": "N",
+  "\u03bd": "n",
+  "\u039f": "O",
+  "\u03bf": "o",
+  "\u03a1": "P",
+  "\u03c1": "p",
+  "\u03a4": "T",
+  "\u03c4": "t",
+  "\u03a5": "Y",
+  "\u03c5": "y",
+  "\u03a7": "X",
+  "\u03c7": "x",
+  // Latim especial
+  "\u0131": "i",
+};
+
+const LEETSPEAK_MAP = {
+  0: "o",
+  1: "i",
+  3: "e",
+  4: "a",
+  5: "s",
+  7: "t",
+  "@": "a",
+  $: "s",
+};
+
+function decodeLeetspeak(text) {
+  return String(text).replace(/[a-z0-9@$]+/g, (chunk) => {
+    if (!/[a-z]/.test(chunk)) return chunk;
+    return chunk.replace(/[013457@$]/g, (ch) => LEETSPEAK_MAP[ch] || ch);
+  });
 }
 
 /**
@@ -109,7 +192,11 @@ function normalizeFancyText(text) {
       result += char;
       continue;
     }
-    for (const piece of char.normalize("NFKC")) {
+    const normalized = char
+      .normalize("NFKC")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    for (const piece of normalized) {
       result += mapFancyChar(piece);
     }
   }
@@ -200,7 +287,11 @@ function matchesBannedWord(text, palavra) {
   // Uma regra com mais de um termo é uma frase. A comparação por tokens
   // preserva seus limites e aceita espaços, quebras de linha ou pontuação.
   if (bannedTokens.length > 1) {
-    return containsTokenSequence(tokens, bannedTokens)
+    if (containsTokenSequence(tokens, bannedTokens)) {
+      return bannedTokens.join(" ");
+    }
+    const leetTokens = messageTokens(decodeLeetspeak(normalizedText));
+    return containsTokenSequence(leetTokens, bannedTokens)
       ? bannedTokens.join(" ")
       : null;
   }
@@ -211,7 +302,15 @@ function matchesBannedWord(text, palavra) {
 
   if (tokens.some((tok) => tok === banned)) return banned;
 
-  if (joinedSingleLetterRuns(tokens).some((run) => run === banned)) {
+  const singleRuns = joinedSingleLetterRuns(tokens);
+  if (singleRuns.some((run) => run === banned)) {
+    return banned;
+  }
+
+  const leetTokens = messageTokens(decodeLeetspeak(normalizedText));
+  if (leetTokens.some((tok) => tok === banned)) return banned;
+
+  if (singleRuns.some((run) => decodeLeetspeak(run) === banned)) {
     return banned;
   }
 

@@ -161,3 +161,54 @@ test("matchesBannedWord ignora regras inválidas", () => {
     assert.equal(matchesBannedWord("a null !!!", banned), null, String(banned));
   }
 });
+
+test("normalizeFancyText remove diacríticos e normaliza homóglifos", () => {
+  const cases = [
+    ["código", "codigo"],
+    ["pútà", "puta"],
+    ["coração", "coracao"],
+    ["p\u0075\u0301t\u0061\u0300", "puta"],
+    ["\u0440ut\u0430", "puta"], // cirílico р, а
+    ["\u0441\u043edig\u043e", "codigo"], // cirílico с, о
+    ["\u0410\u0415\u041e\u0420\u0421", "aeopc"], // cirílico maiúsculo
+    ["\u03b1\u03b5\u03bf\u03c1", "aeop"], // grego
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeFancyText(input), expected, input);
+  }
+});
+
+test("matchesBannedWord detecta evasão com acentos e homóglifos", () => {
+  assert.equal(matchesBannedWord("use o código aqui", "codigo"), "codigo");
+  assert.equal(matchesBannedWord("use o codigo aqui", "código"), "codigo");
+  assert.equal(matchesBannedWord("pútà", "puta"), "puta");
+  assert.equal(matchesBannedWord("\u0440ut\u0430", "puta"), "puta");
+  assert.equal(matchesBannedWord("gr\u0443p\u043e", "grypo"), "grypo");
+  assert.equal(matchesBannedWord("grup\u043e", "grupo"), "grupo");
+});
+
+test("matchesBannedWord detecta evasão com leetspeak básico", () => {
+  const cases = [
+    ["grup0", "grupo", "grupo"],
+    ["c0d1g0", "codigo", "codigo"],
+    ["m3rd4", "merda", "merda"],
+    ["p3n1s", "penis", "penis"],
+    ["b05t4", "bosta", "bosta"],
+    ["pu74", "puta", "puta"],
+    ["put@", "puta", "puta"],
+    ["$exo", "sexo", "sexo"],
+    ["g.r.u.p.0", "grupo", "grupo"],
+    ["entre no grup0 v1p", "grupo vip", "grupo vip"],
+  ];
+
+  for (const [message, banned, expected] of cases) {
+    assert.equal(matchesBannedWord(message, banned), expected, message);
+  }
+});
+
+test("matchesBannedWord não gera falso positivo em números puros com leetspeak", () => {
+  assert.equal(matchesBannedWord("dia 01", "oi"), null);
+  assert.equal(matchesBannedWord("custa 53 reais", "se"), null);
+  assert.equal(matchesBannedWord("numero 123", "123"), "123");
+});
